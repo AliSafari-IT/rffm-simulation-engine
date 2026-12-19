@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.python-version
+
+# Tooling caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+.ipynb_checkpoints/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+
+# Model runs, solver binaries and outputs
+runs/
+outputs/
+scratch/
+*.tif
+*.tiff
+*.nc
+*.h5
+*.hdf5
+*.max
+*.mxe
+*.wd
+*.dem.asc
+*.log
+# HEC-RAS / LISFLOOD-FP binaries are installed separately, never committed
+bin/

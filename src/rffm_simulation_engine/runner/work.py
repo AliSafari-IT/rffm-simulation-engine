@@ -49,7 +49,7 @@ class Runner:
 
     def run_next(self) -> bool:
         """Carry out one job. Returns False when none is waiting."""
-        job = self._api.take_next(self._settings.name)
+        job = self._api.take_next()
         if job is None:
             return False
         logger.info("Job %s: started (%s)", job.id, job.config_path)

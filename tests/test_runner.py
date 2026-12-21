@@ -5,10 +5,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from conftest import FakeApi
+from conftest import TOKEN, FakeApi
 
 from rffm_simulation_engine.runner import process, work
-from rffm_simulation_engine.runner.api import Api, ApiUnavailable
+from rffm_simulation_engine.runner.api import Api, ApiRefused, ApiUnavailable
 from rffm_simulation_engine.runner.settings import Settings
 from rffm_simulation_engine.runner.work import Runner
 
@@ -32,7 +32,7 @@ def is_running(pid: int) -> bool:
 
 def run_one(settings: Settings, sleeps: list[float] | None = None) -> bool:
     sleep = (sleeps if sleeps is not None else []).append
-    return Runner(settings, Api(settings.api_url), sleep=sleep).run_next()
+    return Runner(settings, Api(settings.api_url, TOKEN), sleep=sleep).run_next()
 
 
 def test_a_run_sends_results_without_observations(
@@ -41,7 +41,7 @@ def test_a_run_sends_results_without_observations(
     write_config(workspace)
     api.add_job("basin/config.json")
     assert run_one(settings)
-    assert api.of("next") == [{"runner": "laptop"}]
+    assert api.tokens == {f"Bearer {TOKEN}"}
     assert api.of("results") == [{"format": "rffm-results", "schema": 1, "observed": False}]
     assert api.of("failure") == []
     run, bundle = calls(workspace)
@@ -174,7 +174,7 @@ def test_stopping_the_runner_stops_the_model(
     write_config(workspace, seconds=60, child=True)
     monkeypatch.setattr(work, "HEARTBEAT_SECONDS", 1)
     api.add_job("basin/config.json")
-    runner = Runner(settings, Api(settings.api_url))
+    runner = Runner(settings, Api(settings.api_url, TOKEN))
     beats = []
 
     def interrupt(*args: object) -> bool:
@@ -206,6 +206,22 @@ def test_lost_heartbeats_and_uploads_are_survived(
     assert sleeps == [5, 10, 20]
 
 
+def test_a_runner_that_loses_access_stops_the_model(
+    settings: Settings, api: FakeApi, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(work, "HEARTBEAT_SECONDS", 1)
+    write_config(workspace, seconds=60, child=True)
+    api.add_job("basin/config.json")
+    refused = (401, {"detail": "This computer is not linked."})
+    api.answers["heartbeat"] = [(200, {"cancelled": False})] * 2 + [refused]
+    api.answers["failure"] = [refused]
+    with pytest.raises(ApiRefused, match="not linked"):
+        run_one(settings)
+    pids = [int(pid) for pid in (workspace / "basin" / "pids.txt").read_text().split()]
+    time.sleep(0.2)
+    assert not any(is_running(pid) for pid in pids)
+
+
 def test_waiting_grows_while_the_api_is_away_and_starts_again_after(settings: Settings) -> None:
     class Done(Exception):
         pass
@@ -213,7 +229,7 @@ def test_waiting_grows_while_the_api_is_away_and_starts_again_after(settings: Se
     class FlakyApi:
         answers = [ApiUnavailable("away")] * 7 + [None, ApiUnavailable("away"), Done()]
 
-        def take_next(self, runner: str) -> None:
+        def take_next(self) -> None:
             answer = self.answers.pop(0)
             if answer:
                 raise answer
@@ -226,12 +242,12 @@ def test_waiting_grows_while_the_api_is_away_and_starts_again_after(settings: Se
 
 def test_no_connection_is_reported_as_unavailable(api: FakeApi) -> None:
     api.answers["next"] = [(200, {"hello": "world"}), (500, {"detail": "x"})]
-    client = Api(api.url)
+    client = Api(api.url, TOKEN)
     for _ in range(2):
         with pytest.raises(ApiUnavailable):
-            client.take_next("laptop")
+            client.take_next()
     with pytest.raises(ApiUnavailable):
-        Api("http://127.0.0.1:1").take_next("laptop")
+        Api("http://127.0.0.1:1", TOKEN).take_next()
 
 
 def test_a_long_log_keeps_only_the_last_lines(tmp_path: Path) -> None:

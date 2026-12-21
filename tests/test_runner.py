@@ -1,0 +1,248 @@
+import json
+import os
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from conftest import FakeApi
+
+from rffm_simulation_engine.runner import process, work
+from rffm_simulation_engine.runner.api import Api, ApiUnavailable
+from rffm_simulation_engine.runner.settings import Settings
+from rffm_simulation_engine.runner.work import Runner
+
+
+def write_config(workspace: Path, **plan: object) -> None:
+    (workspace / "basin" / "config.json").write_text(json.dumps(plan))
+
+
+def calls(workspace: Path) -> list[list[str]]:
+    path = workspace / "basin" / "calls.txt"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def is_running(pid: int) -> bool:
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except FileNotFoundError:
+        return False
+    return state != "Z"
+
+
+def run_one(settings: Settings, sleeps: list[float] | None = None) -> bool:
+    sleep = (sleeps if sleeps is not None else []).append
+    return Runner(settings, Api(settings.api_url), sleep=sleep).run_next()
+
+
+def test_a_run_sends_results_without_observations(
+    settings: Settings, api: FakeApi, workspace: Path
+) -> None:
+    write_config(workspace)
+    api.add_job("basin/config.json")
+    assert run_one(settings)
+    assert api.of("next") == [{"runner": "laptop"}]
+    assert api.of("results") == [{"format": "rffm-results", "schema": 1, "observed": False}]
+    assert api.of("failure") == []
+    run, bundle = calls(workspace)
+    assert run == ["run", str(workspace / "basin" / "config.json")]
+    assert bundle[:2] == ["bundle", str(workspace / "basin" / "config.json")]
+    assert not run_one(settings)
+
+
+def test_only_the_local_settings_add_observations(
+    settings: Settings, api: FakeApi, workspace: Path
+) -> None:
+    write_config(workspace)
+    api.add_job("basin/config.json")
+    api.jobs[0]["include_observed"] = True  # the API has no say in this
+    run_one(settings)
+    api.add_job("basin/config.json")
+    run_one(replace(settings, include_observed=True))
+    assert [result["observed"] for result in api.of("results")] == [False, True]
+
+
+@pytest.mark.parametrize(
+    "path", ["../secret.json", "/etc/hostname", "link.json", "folder-link/secret.json"]
+)
+def test_a_path_outside_the_workspace_is_refused(
+    settings: Settings, api: FakeApi, workspace: Path, path: str
+) -> None:
+    secret = workspace.parent / "secret.json"
+    secret.write_text("{}")
+    (workspace / "link.json").symlink_to(secret)
+    (workspace / "folder-link").symlink_to(workspace.parent)
+    api.add_job(path)
+    run_one(settings)
+    [failure] = api.of("failure")
+    assert failure["error"] == "The configuration is outside the workspace folder."
+    assert not (workspace.parent / "calls.txt").exists()
+
+
+@pytest.mark.parametrize("path", ["basin/none.json", "basin", "a\x00b", "x" * 5000])
+def test_a_missing_configuration_fails_the_job(
+    settings: Settings, api: FakeApi, workspace: Path, path: str
+) -> None:
+    api.add_job(path)
+    run_one(settings)
+    assert len(api.of("failure")) == 1
+    assert calls(workspace) == []
+
+
+def test_a_path_is_never_read_as_a_command(
+    settings: Settings, api: FakeApi, workspace: Path
+) -> None:
+    name = "$(touch hacked); --help.json"
+    (workspace / name).write_text("{}")
+    api.add_job(name)
+    run_one(settings)
+    assert len(api.of("results")) == 1
+    assert not list(workspace.rglob("hacked"))
+
+
+def test_an_unknown_job_type_is_refused(settings: Settings, api: FakeApi, workspace: Path) -> None:
+    write_config(workspace)
+    api.add_job("basin/config.json", job_type="shell")
+    run_one(settings)
+    assert "run_package" in api.of("failure")[0]["error"]
+    assert calls(workspace) == []
+
+
+def test_a_failing_model_sends_its_log_without_local_paths(
+    settings: Settings, api: FakeApi, workspace: Path
+) -> None:
+    write_config(workspace, fail=True)
+    api.add_job("basin/config.json")
+    run_one(settings)
+    [failure] = api.of("failure")
+    assert failure["error"] == "rffm-wetspa run stopped with exit code 2."
+    assert failure["log"] == [
+        "run basin/config.json",
+        "wetspa: error: bad soil class in soil.asc",
+    ]
+    assert api.of("results") == []
+
+
+def test_no_results_file_fails_the_job(settings: Settings, api: FakeApi, workspace: Path) -> None:
+    write_config(workspace, no_results=True)
+    api.add_job("basin/config.json")
+    run_one(settings)
+    assert api.of("failure")[0]["error"] == "The model wrote no results file."
+
+
+def test_results_that_are_too_large_or_refused_fail_the_job(
+    settings: Settings, api: FakeApi, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_config(workspace)
+    api.add_job("basin/config.json")
+    api.answers["results"] = [(422, {"detail": "unknown schema"})]
+    run_one(settings)
+    assert "unknown schema" in api.of("failure")[0]["error"]
+
+    monkeypatch.setattr(work, "MAX_RESULTS_BYTES", 5)
+    api.add_job("basin/config.json")
+    run_one(settings)
+    assert "50 MB" in api.of("failure")[1]["error"]
+    assert len(api.of("results")) == 1
+
+
+@pytest.mark.parametrize("answer", [(200, {"cancelled": True}), (409, {"detail": "replaced"})])
+def test_cancelling_stops_the_model_and_its_children(
+    settings: Settings,
+    api: FakeApi,
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: tuple,
+) -> None:
+    monkeypatch.setattr(work, "HEARTBEAT_SECONDS", 1)
+    write_config(workspace, seconds=60, child=True)
+    api.add_job("basin/config.json")
+    api.answers["heartbeat"] = [(200, {"cancelled": False})] * 2 + [answer]
+    started = time.monotonic()
+    assert run_one(settings)
+    assert time.monotonic() - started < 20
+    pids = [int(pid) for pid in (workspace / "basin" / "pids.txt").read_text().split()]
+    assert len(pids) == 2
+    time.sleep(0.2)
+    assert not any(is_running(pid) for pid in pids)
+    assert api.of("results") == api.of("failure") == []
+
+
+def test_stopping_the_runner_stops_the_model(
+    settings: Settings, api: FakeApi, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_config(workspace, seconds=60, child=True)
+    monkeypatch.setattr(work, "HEARTBEAT_SECONDS", 1)
+    api.add_job("basin/config.json")
+    runner = Runner(settings, Api(settings.api_url))
+    beats = []
+
+    def interrupt(*args: object) -> bool:
+        beats.append(args)
+        if len(beats) == 3:
+            raise KeyboardInterrupt
+        return False
+
+    monkeypatch.setattr(runner._api, "heartbeat", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        runner.run_next()
+    pids = [int(pid) for pid in (workspace / "basin" / "pids.txt").read_text().split()]
+    time.sleep(0.2)
+    assert not any(is_running(pid) for pid in pids)
+
+
+def test_lost_heartbeats_and_uploads_are_survived(
+    settings: Settings, api: FakeApi, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(work, "HEARTBEAT_SECONDS", 0.3)
+    write_config(workspace, seconds=1)
+    api.add_job("basin/config.json")
+    api.answers["heartbeat"] = [(503, None)] * 2
+    api.answers["results"] = [(503, None)] * 3
+    sleeps: list[float] = []
+    assert run_one(settings, sleeps)
+    assert len(api.of("heartbeat")) > 2
+    assert len(api.of("results")) == 4
+    assert sleeps == [5, 10, 20]
+
+
+def test_waiting_grows_while_the_api_is_away_and_starts_again_after(settings: Settings) -> None:
+    class Done(Exception):
+        pass
+
+    class FlakyApi:
+        answers = [ApiUnavailable("away")] * 7 + [None, ApiUnavailable("away"), Done()]
+
+        def take_next(self, runner: str) -> None:
+            answer = self.answers.pop(0)
+            if answer:
+                raise answer
+
+    sleeps: list[float] = []
+    with pytest.raises(Done):
+        Runner(settings, FlakyApi(), sleep=sleeps.append).run_forever()
+    assert sleeps == [10, 20, 40, 80, 160, 300, 300, 10, 10]
+
+
+def test_no_connection_is_reported_as_unavailable(api: FakeApi) -> None:
+    api.answers["next"] = [(200, {"hello": "world"}), (500, {"detail": "x"})]
+    client = Api(api.url)
+    for _ in range(2):
+        with pytest.raises(ApiUnavailable):
+            client.take_next("laptop")
+    with pytest.raises(ApiUnavailable):
+        Api("http://127.0.0.1:1").take_next("laptop")
+
+
+def test_a_long_log_keeps_only_the_last_lines(tmp_path: Path) -> None:
+    from collections import deque
+
+    log: deque[str] = deque(maxlen=process.LOG_LINES)
+    script = "import sys\nfor i in range(20000): print('line', i)\nprint('x' * 5000)"
+    import sys
+
+    code = process.run_program([sys.executable, "-c", script], tmp_path, log, lambda: None, 5)
+    assert code == 0
+    assert len(log) == process.LOG_LINES
+    assert max(map(len, log)) == process.LINE_LENGTH
+    assert os.path.isdir(tmp_path)

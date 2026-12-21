@@ -30,3 +30,28 @@ jobs:
         run: pytest --cov --cov-report=term-missing
       - name: Build
         run: python -m pip wheel --no-deps -w dist .
+
+  model:
+    name: Runner with the real model
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: AliSafari-IT/rffm-wetspa
+          path: rffm-wetspa
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Build the model core
+        run: |
+          sudo apt-get update && sudo apt-get install -y gfortran cmake
+          cmake -S rffm-wetspa/core -B build-core -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-core -j
+      - name: Install
+        run: python -m pip install -e ".[dev]" ./rffm-wetspa/python
+      - name: Run the synthetic catchment
+        env:
+          RFFM_WETSPA_BIN: ${{ github.workspace }}/build-core/wetspa
+        run: pytest tests/test_real_model.py -v

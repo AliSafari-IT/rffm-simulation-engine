@@ -1,0 +1,16 @@
+# Settings of rffm-runner. Copy this file to ~/.config/rffm/runner.toml and change it.
+
+# The folder that holds your model setups. The runner opens no configuration outside it.
+workspace = "/home/me/rffm-workspace"
+
+# The RFFM API. It must be on this computer until the API has a sign-in.
+api_url = "http://127.0.0.1:8000"
+
+# How this computer is called in the job list. Default: the computer's own name.
+# name = "office-pc"
+
+# The model program, when it is not on PATH.
+# model_command = "/home/me/rffm/bin/rffm-wetspa"
+
+# Send the observed discharge with the results. Default: false. The scores are always sent.
+# include_observed = true

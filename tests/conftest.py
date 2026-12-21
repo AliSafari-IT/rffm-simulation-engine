@@ -1,0 +1,109 @@
+import json
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+from rffm_simulation_engine.runner.settings import Settings
+
+# Stands in for rffm-wetspa. The configuration tells it how to behave.
+FAKE_MODEL = """#!/usr/bin/env python3
+import json, os, subprocess, sys, time
+from pathlib import Path
+step, config = sys.argv[1], Path(sys.argv[2])
+plan = json.loads(config.read_text())
+with open(config.parent / "calls.txt", "a") as calls:
+    calls.write(json.dumps(sys.argv[1:]) + "\\n")
+print(f"{step} {config}", flush=True)
+if step == "run":
+    if plan.get("child"):
+        # The child ignores the polite signal, like a program that hangs.
+        code = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"
+        child = subprocess.Popen([sys.executable, "-c", code])
+        (config.parent / "pids.txt").write_text(f"{os.getpid()} {child.pid}")
+    time.sleep(plan.get("seconds", 0))
+    if plan.get("fail"):
+        print("wetspa: error: bad soil class in /srv/private/soil.asc", file=sys.stderr)
+        sys.exit(2)
+elif not plan.get("no_results"):
+    results = {"format": "rffm-results", "schema": 1, "observed": "--include-observed" in sys.argv}
+    Path(sys.argv[sys.argv.index("-o") + 1]).write_text(json.dumps(results))
+"""
+
+
+class FakeApi:
+    """Answers like rffm-backend-api, and can be told to misbehave."""
+
+    def __init__(self) -> None:
+        self.jobs: list[dict] = []
+        self.received: list[tuple[str, dict]] = []
+        self.answers: dict[str, list[tuple[int, dict | None]]] = {}
+        api = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                message = self.path.rsplit("/", 1)[1]
+                api.received.append((message, body))
+                if api.answers.get(message):
+                    status, answer = api.answers[message].pop(0)
+                elif message == "next" and api.jobs:
+                    status, answer = 200, api.jobs.pop(0)
+                elif message == "heartbeat":
+                    status, answer = 200, {"cancelled": False}
+                else:
+                    status, answer = 204, None
+                content = b"" if answer is None else json.dumps(answer).encode()
+                self.send_response(status)
+                if status != 204:
+                    self.send_header("Content-Length", str(len(content)))
+                self.end_headers()
+                self.wfile.write(content)
+
+            do_PUT = do_POST
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def add_job(self, config_path: str, job_type: str = "run_package") -> None:
+        self.jobs.append(
+            {"id": "job", "attempt_id": "attempt", "type": job_type, "config_path": config_path}
+        )
+
+    def of(self, message: str) -> list[dict]:
+        return [body for name, body in self.received if name == message]
+
+
+@pytest.fixture
+def api() -> Iterator[FakeApi]:
+    fake = FakeApi()
+    thread = threading.Thread(target=fake.server.serve_forever, args=(0.05,), daemon=True)
+    thread.start()
+    yield fake
+    fake.server.shutdown()
+    fake.server.server_close()
+
+
+@pytest.fixture
+def model(tmp_path: Path) -> Path:
+    path = tmp_path / "fake-wetspa"
+    path.write_text(FAKE_MODEL)
+    path.chmod(0o755)
+    return path
+
+
+@pytest.fixture
+def workspace(tmp_path: Path) -> Path:
+    folder = tmp_path / "my models"
+    (folder / "basin").mkdir(parents=True)
+    return folder.resolve()
+
+
+@pytest.fixture
+def settings(workspace: Path, model: Path, api: FakeApi) -> Settings:
+    return Settings(workspace=workspace, api_url=api.url, name="laptop", model_command=str(model))

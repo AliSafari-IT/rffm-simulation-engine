@@ -1,0 +1,13 @@
+# Copy to ~/.config/systemd/user/rffm-runner.service and correct the two paths.
+[Unit]
+Description=RFFM runner: runs the model on this computer
+
+[Service]
+ExecStart=%h/rffm/bin/rffm-runner
+Environment=PATH=%h/rffm/bin:/usr/local/bin:/usr/bin:/bin
+Environment=RFFM_WETSPA_BIN=%h/rffm-wetspa/build/wetspa
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

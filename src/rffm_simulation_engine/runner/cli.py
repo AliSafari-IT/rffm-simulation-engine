@@ -40,10 +40,8 @@ def main(argv: list[str] | None = None) -> int:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             return _error("A runner with these settings is already running.")
-        runner = Runner(settings, Api(settings.api_url))
-        logger.info(
-            "Runner %s asks %s for runs. Stop with Ctrl+C.", settings.name, settings.api_url
-        )
+        runner = Runner(settings, Api(settings.api_url, settings.token))
+        logger.info("The runner asks %s for runs. Stop with Ctrl+C.", settings.api_url)
         try:
             if arguments.once:
                 if not runner.run_next():

@@ -1,8 +1,11 @@
 import fcntl
+import http.client
 from pathlib import Path
 
 import pytest
+from conftest import TOKEN
 
+from rffm_simulation_engine.runner.api import Api
 from rffm_simulation_engine.runner.cli import main
 from rffm_simulation_engine.runner.privacy import PathRemover
 from rffm_simulation_engine.runner.settings import SettingsError, load_settings
@@ -10,6 +13,9 @@ from rffm_simulation_engine.runner.settings import SettingsError, load_settings
 
 def write(tmp_path: Path, model: Path, workspace: Path, extra: str = "") -> Path:
     path = tmp_path / "runner.toml"
+    token = tmp_path / "token"
+    token.write_text(TOKEN + "\n")
+    token.chmod(0o600)
     path.write_text(f'workspace = "{workspace}"\nmodel_command = "{model}"\n{extra}')
     return path
 
@@ -17,9 +23,10 @@ def write(tmp_path: Path, model: Path, workspace: Path, extra: str = "") -> Path
 def test_defaults(tmp_path: Path, model: Path, workspace: Path) -> None:
     settings = load_settings(write(tmp_path, model, workspace))
     assert settings.workspace == workspace
-    assert settings.api_url == "http://127.0.0.1:8000"
+    assert settings.api_url == "http://localhost:8000"
     assert settings.include_observed is False
-    assert settings.name
+    assert settings.token == TOKEN
+    assert TOKEN not in repr(settings)
 
 
 def test_the_example_file_has_only_known_settings() -> None:
@@ -31,15 +38,17 @@ def test_the_example_file_has_only_known_settings() -> None:
 @pytest.mark.parametrize(
     ("extra", "message"),
     [
-        ('api_url = "https://rffm.cloud"', "must look like"),
-        ('api_url = "http://rffm.cloud"', "on this computer"),
-        ('api_url = "http://127.0.0.1.example.com"', "on this computer"),
-        ('api_url = "http://localhost@example.com"', "on this computer"),
+        ('api_url = "http://rffm.cloud"', "must start with https"),
+        ('api_url = "https://rffm.cloud/api"', "must look like"),
+        ('api_url = "http://127.0.0.1.example.com"', "must start with https"),
+        ('api_url = "http://localhost@example.com"', "must look like"),
         ('api_url = "nonsense"', "must look like"),
         ('include_observed = "no"', "true or false"),
-        ("name = 5", "must be text"),
+        ("api_url = 5", "must be text"),
+        ('token = "secret"', "Unknown setting"),
+        ('token_file = "token"', "full path"),
         ('workspce = "/tmp"', "Unknown setting"),
-        ("name =", "Cannot read"),
+        ("api_url =", "Cannot read"),
     ],
 )
 def test_wrong_settings_are_explained(
@@ -56,6 +65,28 @@ def test_missing_files_are_explained(tmp_path: Path, model: Path, workspace: Pat
         load_settings(write(tmp_path, model, tmp_path / "none"))
     with pytest.raises(SettingsError, match="model program"):
         load_settings(write(tmp_path, tmp_path / "none", workspace))
+
+
+def test_the_token_file_is_checked(tmp_path: Path, model: Path, workspace: Path) -> None:
+    path = write(tmp_path, model, workspace)
+    token = tmp_path / "token"
+    token.chmod(0o644)
+    with pytest.raises(SettingsError, match="chmod 600"):
+        load_settings(path)
+    token.chmod(0o600)
+    token.write_text("two words\n")
+    with pytest.raises(SettingsError, match="does not hold a token"):
+        load_settings(path)
+    token.unlink()
+    with pytest.raises(SettingsError, match="Link this computer"):
+        load_settings(path)
+
+
+def test_an_online_api_uses_https(tmp_path: Path, model: Path, workspace: Path) -> None:
+    settings = load_settings(write(tmp_path, model, workspace, 'api_url = "https://rffm.cloud/"'))
+    assert settings.api_url == "https://rffm.cloud"
+    api = Api(settings.api_url, settings.token)
+    assert (api._connection, api._port) == (http.client.HTTPSConnection, 443)
 
 
 def test_command(

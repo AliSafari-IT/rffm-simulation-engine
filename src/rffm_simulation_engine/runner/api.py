@@ -31,13 +31,17 @@ class Job:
 
 class Api:
     # http.client follows no redirects and uses no proxy, so data only goes to this address.
-    def __init__(self, url: str) -> None:
+    def __init__(self, url: str, token: str) -> None:
         parts = urlsplit(url)
+        https = parts.scheme == "https"
+        # HTTPSConnection checks the certificate and the host name.
+        self._connection = http.client.HTTPSConnection if https else http.client.HTTPConnection
         self._host = parts.hostname
-        self._port = parts.port or 80
+        self._port = parts.port or (443 if https else 80)
+        self._headers = {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}
 
-    def take_next(self, runner: str) -> Job | None:
-        data = self._send("POST", "/api/runner/jobs/next", {"runner": runner})
+    def take_next(self) -> Job | None:
+        data = self._send("POST", "/api/runner/jobs/next", {})
         if data is None:
             return None
         try:
@@ -66,9 +70,9 @@ class Api:
 
     def _send(self, method: str, path: str, body: Any) -> Any:
         content = body if isinstance(body, bytes) else json.dumps(body).encode()
-        connection = http.client.HTTPConnection(self._host, self._port, timeout=TIMEOUT_SECONDS)
+        connection = self._connection(self._host, self._port, timeout=TIMEOUT_SECONDS)
         try:
-            connection.request(method, path, content, {"Content-Type": "application/json"})
+            connection.request(method, path, content, self._headers)
             response = connection.getresponse()
             status, answer = response.status, response.read()
         except (OSError, http.client.HTTPException) as error:

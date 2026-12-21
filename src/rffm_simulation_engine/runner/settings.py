@@ -1,9 +1,10 @@
 """Settings of the runner, from a TOML file that only this computer's owner can change."""
 
-import platform
+import re
 import shutil
+import stat
 import tomllib
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -18,9 +19,9 @@ class SettingsError(Exception):
 @dataclass(frozen=True)
 class Settings:
     workspace: Path
-    api_url: str = "http://127.0.0.1:8000"
-    # Shown in the job list, so that a modeler sees which computer runs the model.
-    name: str = ""
+    # Proves to the API whose computer this is. Read from the token file, never shown.
+    token: str = field(repr=False)
+    api_url: str = "http://localhost:8000"
     # The model's command line program: a name on PATH, or a full path.
     model_command: str = "rffm-wetspa"
     # Off by default: the results then hold the scores but not the observed discharge itself.
@@ -37,7 +38,7 @@ def load_settings(path: Path) -> Settings:
     except (OSError, ValueError) as error:
         raise SettingsError(f"Cannot read {path}: {error}") from None
 
-    types = {field.name: field.type for field in fields(Settings)}
+    types = {f.name: f.type for f in fields(Settings) if f.name != "token"} | {"token_file": str}
     for key, value in data.items():
         if key not in types:
             raise SettingsError(f'Unknown setting "{key}". Known: {", ".join(types)}.')
@@ -54,29 +55,47 @@ def load_settings(path: Path) -> Settings:
     if not workspace.is_dir():
         raise SettingsError(f"The workspace folder {workspace} does not exist.")
 
-    settings = Settings(workspace=workspace.resolve(), **data)
+    token = _read_token(data.pop("token_file", None) or path.with_name("token"))
+    settings = Settings(workspace=workspace.resolve(), token=token, **data)
     _check_api_url(settings.api_url)
     command = shutil.which(Path(settings.model_command).expanduser())
     if command is None:
         raise SettingsError(f'Cannot find the model program "{settings.model_command}".')
-    name = (settings.name or platform.node() or "runner")[:100]
-    return Settings(
-        workspace=settings.workspace,
+    return replace(
+        settings,
         api_url=settings.api_url.rstrip("/"),
-        name=name,
         model_command=str(Path(command).absolute()),
-        include_observed=settings.include_observed,
     )
+
+
+def _read_token(file: str | Path) -> str:
+    path = Path(file).expanduser()
+    if not path.is_absolute():
+        raise SettingsError('"token_file" must be a full path.')
+    try:
+        mode = path.stat().st_mode
+        token = path.read_text().strip()
+    except FileNotFoundError:
+        raise SettingsError(
+            f"There is no token file {path}. Link this computer in RFFM and save the token there."
+        ) from None
+    except (OSError, ValueError) as error:
+        raise SettingsError(f"Cannot read {path}: {type(error).__name__}.") from None
+    if mode & (stat.S_IRWXG | stat.S_IRWXO):
+        raise SettingsError(f"Other users of this computer can open {path}. Run: chmod 600 {path}")
+    if not re.fullmatch(r"[\w-]{20,200}", token, re.ASCII):
+        raise SettingsError(f"{path} does not hold a token.")
+    return token
 
 
 def _check_api_url(url: str) -> None:
     try:
         parts = urlsplit(url)
-        valid = parts.scheme == "http" and parts.hostname and parts.port != 0
+        valid = parts.scheme in ("http", "https") and parts.hostname and parts.port != 0
     except ValueError:
         valid = False
-    if not valid or parts.path.strip("/") or parts.query:
-        raise SettingsError('"api_url" must look like http://127.0.0.1:8000.')
-    if parts.hostname not in LOCAL_HOSTS:
-        # The API has no sign-in yet (rffm-backend-api#9): anyone there could start runs here.
-        raise SettingsError('"api_url" must be on this computer until the API has a sign-in.')
+    if not valid or parts.path.strip("/") or parts.query or parts.username is not None:
+        raise SettingsError('"api_url" must look like https://rffm.cloud.')
+    if parts.scheme == "http" and parts.hostname not in LOCAL_HOSTS:
+        # The token would cross the network where others can read it.
+        raise SettingsError('"api_url" must start with https://, except on this computer.')

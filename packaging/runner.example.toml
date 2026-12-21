@@ -3,11 +3,11 @@
 # The folder that holds your model setups. The runner opens no configuration outside it.
 workspace = "/home/me/rffm-workspace"
 
-# The RFFM API. It must be on this computer until the API has a sign-in.
-api_url = "http://127.0.0.1:8000"
+# The RFFM API. For an API on this computer: "http://localhost:8000".
+api_url = "https://rffm.cloud"
 
-# How this computer is called in the job list. Default: the computer's own name.
-# name = "office-pc"
+# The file with the token of this computer. Default: "token" beside this settings file.
+# token_file = "/home/me/.config/rffm/token"
 
 # The model program, when it is not on PATH.
 # model_command = "/home/me/rffm/bin/rffm-wetspa"

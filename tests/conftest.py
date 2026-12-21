@@ -8,6 +8,8 @@ import pytest
 
 from rffm_simulation_engine.runner.settings import Settings
 
+TOKEN = "rffm_" + "t" * 40
+
 # Stands in for rffm-wetspa. The configuration tells it how to behave.
 FAKE_MODEL = """#!/usr/bin/env python3
 import json, os, subprocess, sys, time
@@ -38,6 +40,7 @@ class FakeApi:
 
     def __init__(self) -> None:
         self.jobs: list[dict] = []
+        self.tokens: set[str | None] = set()
         self.received: list[tuple[str, dict]] = []
         self.answers: dict[str, list[tuple[int, dict | None]]] = {}
         api = self
@@ -47,6 +50,7 @@ class FakeApi:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 message = self.path.rsplit("/", 1)[1]
                 api.received.append((message, body))
+                api.tokens.add(self.headers["Authorization"])
                 if api.answers.get(message):
                     status, answer = api.answers[message].pop(0)
                 elif message == "next" and api.jobs:
@@ -106,4 +110,4 @@ def workspace(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def settings(workspace: Path, model: Path, api: FakeApi) -> Settings:
-    return Settings(workspace=workspace, api_url=api.url, name="laptop", model_command=str(model))
+    return Settings(workspace=workspace, token=TOKEN, api_url=api.url, model_command=str(model))

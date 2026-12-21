@@ -21,8 +21,7 @@ driven by jobs queued in [rffm-backend-api](https://github.com/AliSafari-IT/rffm
 carries it out there and sends back the results. The model and its data stay on that computer, and the runner never
 starts a run by itself.
 
-Until the API has a sign-in ([rffm-backend-api#9](https://github.com/AliSafari-IT/rffm-backend-api/issues/9)), the
-runner only connects to an API on the same computer.
+Each computer is linked to one modeler and receives only that person's runs.
 
 ### Install on Linux
 
@@ -42,15 +41,24 @@ runner only connects to an API on the same computer.
    cp ~/rffm-simulation-engine/packaging/runner.example.toml ~/.config/rffm/runner.toml
    ```
 
-4. Start the runner, and stop it with Ctrl+C:
+4. Link this computer. Sign in to RFFM as a modeler, and add the computer with `POST /api/runners`. RFFM shows a token
+   once. Save it in a file that only you can read:
+
+   ```bash
+   install -m 600 /dev/null ~/.config/rffm/token
+   nano ~/.config/rffm/token
+   ```
+
+5. Start the runner, and stop it with Ctrl+C:
 
    ```bash
    export PATH=~/rffm/bin:$PATH RFFM_WETSPA_BIN=~/rffm-wetspa/build/wetspa
    rffm-runner
    ```
 
-To try it, start the API (see [rffm-backend-api](https://github.com/AliSafari-IT/rffm-backend-api)), create a test
-catchment with `rffm-wetspa synthetic <workspace>/synthetic`, and queue a run at <http://localhost:8000/api/docs> with
+To try it, start the API on this computer (see
+[rffm-backend-api](https://github.com/AliSafari-IT/rffm-backend-api)) and set `api_url = "http://localhost:8000"`. Create a test
+catchment with `rffm-wetspa synthetic <workspace>/synthetic`, sign in as a modeler, and queue a run with
 `{"type": "run_package", "config_path": "synthetic/config.json"}`. The results explorer on
 [rffm.cloud](https://rffm.cloud/explorer) opens the downloaded results file.
 
@@ -74,6 +82,8 @@ It runs while you are signed in to the computer. `loginctl enable-linger` keeps 
 - Observed discharge stays on the computer unless you set `include_observed = true` in the settings file. The API
   cannot change this. The scores are always sent.
 - Folder names are removed from log lines before they are sent.
+- It connects to an API on the internet only over HTTPS. The token gives access to nothing except your own runs, and
+  you can unlink the computer in RFFM at any time.
 - When a run is cancelled, or the runner stops, the model and everything it started are stopped too. A run that the
   runner had to leave goes back into the queue.
 - When the connection drops, the model keeps running and the runner tries again. If the API has given the job away in
@@ -88,7 +98,7 @@ ruff check . && pytest
 ```
 
 The tests use a stand-in for the model and the API. To also run the synthetic catchment, install `rffm-wetspa` and set
-`RFFM_WETSPA_BIN`. To send that run through a real API, also set `RFFM_TEST_API_URL=http://127.0.0.1:8000`.
+`RFFM_WETSPA_BIN`. To send that run through a real API, see the top of `tests/test_real_model.py`.
 
 Solver binaries are installed separately and are never committed.
 

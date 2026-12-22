@@ -25,6 +25,10 @@ class AttemptEnded(Exception):
 class ApiRefused(Exception):
     """The API refused the message. Sending it again would not help."""
 
+    def __init__(self, message: str, status: int = 0) -> None:
+        super().__init__(message)
+        self.status = status
+
 
 @dataclass(frozen=True)
 class Job:
@@ -60,11 +64,10 @@ class Api:
         except (KeyError, TypeError, AttributeError):
             raise ApiUnavailable("The answer is not a job. Is this the RFFM API?") from None
 
-    def heartbeat(self, job: Job, log: list[str], progress: dict | None = None) -> bool:
-        """Report that the job still runs. Returns True when it was cancelled."""
-        body = {"log": log} if progress is None else {"log": log, "progress": progress}
-        data = self._send("POST", self._attempt(job, "heartbeat"), body)
-        return isinstance(data, dict) and data.get("cancelled") is True
+    def heartbeat(self, job: Job, log: list[str], news: dict | None = None) -> dict:
+        """Report that the job still runs. The answer tells if it was cancelled."""
+        data = self._send("POST", self._attempt(job, "heartbeat"), {"log": log} | (news or {}))
+        return data if isinstance(data, dict) else {}
 
     def send_failure(self, job: Job, error: str, log: list[str]) -> None:
         body = {"error": error[:2000], "log": log}
@@ -103,6 +106,7 @@ class Api:
             raise AttemptEnded(detail or "The API no longer wants this attempt.")
         if 400 <= status < 500 and status not in (408, 429):
             raise ApiRefused(
-                f"The API refused the message ({status}): {detail or 'no reason given'}"
+                f"The API refused the message ({status}): {detail or 'no reason given'}",
+                status,
             )
         raise ApiUnavailable(f"The API answered with status {status}.")

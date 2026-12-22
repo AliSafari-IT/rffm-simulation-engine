@@ -6,7 +6,12 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote, urlsplit
 
+from rffm_simulation_engine import __version__
+
 TIMEOUT_SECONDS = 20
+# The kinds of work besides a model run and a plain calibration. The API gives a runner no job
+# that needs something it does not name here.
+FEATURES = ("inspection", "calibration_setup")
 
 
 class ApiUnavailable(Exception):
@@ -27,7 +32,7 @@ class Job:
     attempt_id: str
     type: str
     config_path: str
-    # What the modeler chose for a calibration. Checked before use.
+    # What the modeler chose for a calibration or an input check. Checked before use.
     options: Any = None
 
 
@@ -43,7 +48,8 @@ class Api:
         self._headers = {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}
 
     def take_next(self) -> Job | None:
-        data = self._send("POST", "/api/runner/jobs/next", {})
+        about = {"version": __version__, "features": FEATURES}
+        data = self._send("POST", "/api/runner/jobs/next", about)
         if data is None:
             return None
         try:

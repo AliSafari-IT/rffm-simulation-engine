@@ -2,14 +2,24 @@
 
 import json
 import logging
+import subprocess
 import tempfile
 import time
 from collections import deque
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from .api import Api, ApiRefused, ApiUnavailable, AttemptEnded, Job
-from .calibration import NotAllowed, new_output_folder, option_arguments, read_progress
+from .calibration import (
+    SETUP,
+    NotAllowed,
+    expected_fingerprint,
+    new_output_folder,
+    option_arguments,
+    read_progress,
+    suffix_arguments,
+)
 from .privacy import PathRemover
 from .process import LOG_LINES, run_program
 from .settings import Settings
@@ -17,6 +27,7 @@ from .settings import Settings
 POLL_SECONDS = 10
 HEARTBEAT_SECONDS = 30
 RETRY_SECONDS = 5
+HELP_SECONDS = 60
 MAX_WAIT_SECONDS = 300
 MAX_RESULTS_BYTES = 50 * 1024 * 1024
 
@@ -75,8 +86,10 @@ class Runner:
     def _run_model(
         self, job: Job, temporary: Path, log: deque[str], clean: Callable[[str], str]
     ) -> bytes:
-        if job.type not in ("run_package", "calibrate_basin"):
-            raise JobFailed("This runner only knows the job types run_package and calibrate_basin.")
+        if job.type not in ("run_package", "calibrate_basin", "inspection"):
+            raise JobFailed(
+                "This runner only knows the job types run_package, calibrate_basin and inspection."
+            )
         results, progress = temporary / "results.json", temporary / "progress.json"
         config = find_config(self._settings.workspace, job.config_path)
 
@@ -107,8 +120,34 @@ class Runner:
             model("bundle", str(config), "-o", str(results), *observed)
             return read_results(results)
 
+        def inspect(suffix: list[str], *more: str) -> bytes:
+            self._check_model("inspect")
+            model("inspect", str(config), "-o", str(results), *suffix, *more)
+            return read_results(results)
+
+        if job.type == "inspection":
+            monthly = self._settings.share_monthly_values
+            try:
+                suffix = suffix_arguments(job.options)
+            except NotAllowed as problem:
+                raise JobFailed(str(problem)) from None
+            content = inspect(suffix, *(["--monthly"] if monthly else []))
+            return cleaned_inspection(content, clean, monthly)
+
         try:
             options = option_arguments(job.options)
+            fingerprint = expected_fingerprint(job.options)
+            suffix = suffix_arguments({"validation_suffix": job.options.get("validation_suffix")})
+        except NotAllowed as problem:
+            raise JobFailed(str(problem)) from None
+        if any(job.options.get(name) is not None for name in SETUP):
+            self._check_model("calibrate-basin", "--no-validation")
+        if fingerprint and read_inspection(inspect(suffix)).get("fingerprint") != fingerprint:
+            raise JobFailed(
+                "The input data or the settings file changed after the input check. "
+                "Check the input data again, and then start the calibration."
+            )
+        try:
             output = new_output_folder(config.parent, self._settings.workspace, job.id)
         except NotAllowed as problem:
             raise JobFailed(str(problem)) from None
@@ -120,6 +159,25 @@ class Runner:
         model("bundle-calibration", str(output), "-o", str(results), *observed)
         folder = output.relative_to(self._settings.workspace.resolve())
         return add_folder(read_results(results), folder)
+
+    def _check_model(self, step: str, option: str = "") -> None:
+        """Stop when the installed model does not know this step, or this option of it."""
+        try:
+            answer = subprocess.run(
+                [self._settings.model_command, step, "--help"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=HELP_SECONDS,
+            )
+        except OSError as error:
+            raise JobFailed(f"The model program did not start: {error.strerror}.") from None
+        except subprocess.TimeoutExpired:
+            raise JobFailed("The model program does not answer.") from None
+        if answer.returncode != 0 or option.encode() not in answer.stdout:
+            raise JobFailed(
+                "The rffm-wetspa on this computer is too old for this job. "
+                "Update it as the README of the runner describes, and try again."
+            )
 
     def _deliver(self, send: Callable[[], None]) -> None:
         """Send the outcome of a run, and keep trying while the API cannot be reached."""
@@ -149,6 +207,34 @@ def add_folder(content: bytes, folder: Path) -> bytes:
         data["folder"] = folder.as_posix()
     except (ValueError, TypeError, RecursionError):
         raise JobFailed("The results file of the calibration is damaged.") from None
+    return json.dumps(data, separators=(",", ":")).encode()
+
+
+def read_inspection(content: bytes) -> dict:
+    try:
+        data = json.loads(content)
+    except (ValueError, RecursionError):
+        data = None
+    if not isinstance(data, dict):
+        raise JobFailed("The file of the input check is damaged.")
+    return data
+
+
+def cleaned_inspection(content: bytes, clean: Callable[[str], str], monthly: bool) -> bytes:
+    """The input check without folder names, and without measured values unless they are shared."""
+
+    def walk(value: Any) -> Any:
+        if isinstance(value, str):
+            return clean(value)
+        if isinstance(value, list):
+            return [walk(item) for item in value]
+        if isinstance(value, dict):
+            return {key: walk(item) for key, item in value.items()}
+        return value
+
+    data = walk(read_inspection(content))
+    if not monthly:
+        data["monthly"] = None
     return json.dumps(data, separators=(",", ":")).encode()
 
 

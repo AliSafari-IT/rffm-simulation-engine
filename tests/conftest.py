@@ -15,6 +15,11 @@ FAKE_MODEL = """#!/usr/bin/env python3
 import json, os, subprocess, sys, time
 from pathlib import Path
 step, config = sys.argv[1], Path(sys.argv[2])
+if sys.argv[2] == "--help":
+    if step == "inspect" and Path(__file__).with_name("old").exists():
+        sys.exit(2)
+    print("usage:" if Path(__file__).with_name("old").exists() else "usage: --no-validation")
+    sys.exit(0)
 if step == "bundle-calibration":
     config = config.parent.parent / "config.json"
 plan = json.loads(config.read_text())
@@ -33,6 +38,12 @@ if step in ("run", "calibrate-basin"):
     if plan.get("fail"):
         print("wetspa: error: bad soil class in /srv/private/soil.asc", file=sys.stderr)
         sys.exit(2)
+elif step == "inspect":
+    monthly = {"flow_m3s": [1.25]} if "--monthly" in sys.argv or plan.get("leaks") else None
+    problem = {"message": f"Cannot read {config.parent}/P.txt", "start": None}
+    results = {"format": "rffm-inspection", "schema": 1, "fingerprint": "a" * 64}
+    results |= {"findings": [problem], "monthly": monthly}
+    Path(sys.argv[sys.argv.index("-o") + 1]).write_text(json.dumps(results))
 elif not plan.get("no_results"):
     kind = "rffm-results" if step == "bundle" else "rffm-calibration"
     results = {"format": kind, "schema": 1, "observed": "--include-observed" in sys.argv}

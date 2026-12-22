@@ -25,6 +25,7 @@ def test_defaults(tmp_path: Path, model: Path, workspace: Path) -> None:
     assert settings.workspace == workspace
     assert settings.api_url == "http://localhost:8000"
     assert settings.include_observed is False
+    assert settings.workers == 1
     assert settings.token == TOKEN
     assert TOKEN not in repr(settings)
 
@@ -45,6 +46,9 @@ def test_the_example_file_has_only_known_settings() -> None:
         ('api_url = "nonsense"', "must look like"),
         ('include_observed = "no"', "true or false"),
         ("api_url = 5", "must be text"),
+        ('workers = "4"', "a whole number"),
+        ("workers = true", "a whole number"),
+        ("workers = 0", "from 1 to"),
         ('token = "secret"', "Unknown setting"),
         ('token_file = "token"', "full path"),
         ('workspce = "/tmp"', "Unknown setting"),

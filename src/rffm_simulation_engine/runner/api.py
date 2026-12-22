@@ -27,6 +27,8 @@ class Job:
     attempt_id: str
     type: str
     config_path: str
+    # What the modeler chose for a calibration. Checked before use.
+    options: Any = None
 
 
 class Api:
@@ -46,14 +48,16 @@ class Api:
             return None
         try:
             return Job(
-                **{key: str(data[key]) for key in ("id", "attempt_id", "type", "config_path")}
+                **{key: str(data[key]) for key in ("id", "attempt_id", "type", "config_path")},
+                options=data.get("options"),
             )
-        except (KeyError, TypeError):
+        except (KeyError, TypeError, AttributeError):
             raise ApiUnavailable("The answer is not a job. Is this the RFFM API?") from None
 
-    def heartbeat(self, job: Job, log: list[str]) -> bool:
+    def heartbeat(self, job: Job, log: list[str], progress: dict | None = None) -> bool:
         """Report that the job still runs. Returns True when it was cancelled."""
-        data = self._send("POST", self._attempt(job, "heartbeat"), {"log": log})
+        body = {"log": log} if progress is None else {"log": log, "progress": progress}
+        data = self._send("POST", self._attempt(job, "heartbeat"), body)
         return isinstance(data, dict) and data.get("cancelled") is True
 
     def send_failure(self, job: Job, error: str, log: list[str]) -> None:

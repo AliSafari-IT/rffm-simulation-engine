@@ -1,5 +1,6 @@
 """Ask for jobs, run them, and send back the results."""
 
+import json
 import logging
 import tempfile
 import time
@@ -8,6 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .api import Api, ApiRefused, ApiUnavailable, AttemptEnded, Job
+from .calibration import NotAllowed, new_output_folder, option_arguments, read_progress
 from .privacy import PathRemover
 from .process import LOG_LINES, run_program
 from .settings import Settings
@@ -58,7 +60,7 @@ class Runner:
             clean = PathRemover(self._settings.workspace, [Path(folder)])
             try:
                 try:
-                    content = self._run_model(job, Path(folder) / "results.json", log, clean)
+                    content = self._run_model(job, Path(folder), log, clean)
                     self._deliver(lambda: self._api.send_results(job, content))
                     logger.info("Job %s: finished", job.id)
                 except (JobFailed, ApiRefused) as problem:
@@ -71,15 +73,17 @@ class Runner:
         return True
 
     def _run_model(
-        self, job: Job, results: Path, log: deque[str], clean: Callable[[str], str]
+        self, job: Job, temporary: Path, log: deque[str], clean: Callable[[str], str]
     ) -> bytes:
-        if job.type != "run_package":
-            raise JobFailed("This runner only knows the job type run_package.")
+        if job.type not in ("run_package", "calibrate_basin"):
+            raise JobFailed("This runner only knows the job types run_package and calibrate_basin.")
+        results, progress = temporary / "results.json", temporary / "progress.json"
         config = find_config(self._settings.workspace, job.config_path)
 
         def heartbeat() -> None:
             try:
-                cancelled = self._api.heartbeat(job, [clean(line) for line in list(log)])
+                lines = [clean(line) for line in list(log)]
+                cancelled = self._api.heartbeat(job, lines, read_progress(progress))
             except ApiUnavailable as problem:
                 # The model keeps running, because the connection may be back before the end.
                 logger.warning("Job %s: heartbeat not sent. %s", job.id, problem)
@@ -97,15 +101,25 @@ class Runner:
                 raise JobFailed(f"rffm-wetspa {step} stopped with exit code {code}.")
 
         heartbeat()  # hears at once about a run that was cancelled in the meantime
-        model("run", str(config))
         observed = ["--include-observed"] if self._settings.include_observed else []
-        model("bundle", str(config), "-o", str(results), *observed)
+        if job.type == "run_package":
+            model("run", str(config))
+            model("bundle", str(config), "-o", str(results), *observed)
+            return read_results(results)
+
         try:
-            if results.stat().st_size > MAX_RESULTS_BYTES:
-                raise JobFailed("The results file is over 50 MB.")
-            return results.read_bytes()
-        except OSError:
-            raise JobFailed("The model wrote no results file.") from None
+            options = option_arguments(job.options)
+            output = new_output_folder(config.parent, self._settings.workspace, job.id)
+        except NotAllowed as problem:
+            raise JobFailed(str(problem)) from None
+        except OSError as error:
+            raise JobFailed(f"Cannot make the output folder: {error.strerror}.") from None
+        workers = f"--workers={self._settings.workers}"
+        files = ["-o", str(output), "--progress", str(progress)]
+        model("calibrate-basin", str(config), *files, workers, *options)
+        model("bundle-calibration", str(output), "-o", str(results), *observed)
+        folder = output.relative_to(self._settings.workspace.resolve())
+        return add_folder(read_results(results), folder)
 
     def _deliver(self, send: Callable[[], None]) -> None:
         """Send the outcome of a run, and keep trying while the API cannot be reached."""
@@ -117,6 +131,25 @@ class Runner:
                 logger.warning("%s The outcome is kept; next try in %d seconds.", problem, wait)
                 self._sleep(wait)
                 wait = min(wait * 2, MAX_WAIT_SECONDS)
+
+
+def read_results(file: Path) -> bytes:
+    try:
+        if file.stat().st_size > MAX_RESULTS_BYTES:
+            raise JobFailed("The results file is over 50 MB.")
+        return file.read_bytes()
+    except OSError:
+        raise JobFailed("The model wrote no results file.") from None
+
+
+def add_folder(content: bytes, folder: Path) -> bytes:
+    """Tell where the calibration is, inside the workspace, so that the modeler can find it."""
+    try:
+        data = json.loads(content)
+        data["folder"] = folder.as_posix()
+    except (ValueError, TypeError, RecursionError):
+        raise JobFailed("The results file of the calibration is damaged.") from None
+    return json.dumps(data, separators=(",", ":")).encode()
 
 
 def find_config(workspace: Path, config_path: str) -> Path:

@@ -14,3 +14,7 @@ api_url = "https://rffm.cloud"
 
 # Send the observed discharge with the results. Default: false. The scores are always sent.
 # include_observed = true
+
+# Model runs at the same time during a calibration. Default: 1. More is faster, and needs more
+# processor cores and memory.
+# workers = 4

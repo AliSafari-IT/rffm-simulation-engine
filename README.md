@@ -64,6 +64,32 @@ catchment with `rffm-wetspa synthetic <workspace>/synthetic`, sign in as a model
 
 On Windows, use WSL.
 
+### Calibrations
+
+A calibration started in RFFM runs `rffm-wetspa calibrate-basin` and can take hours. Other runs wait until it is
+finished. Each calibration gets a new folder `calibrations/<date>-<job id>` beside the settings file of the basin, and
+nothing in an earlier folder is changed. It holds the report (`report.md`) and the calibrated settings
+(`calibrated.json`), which you can use for a model run. The runner adds the name of this folder, seen from the
+workspace, to the results file as `folder`.
+
+Set `workers` in the settings file to run several models at the same time. The website cannot change it.
+
+### Update the model and the runner
+
+Do this when no run is active, because a run that is stopped starts again from the beginning:
+
+```bash
+systemctl --user stop rffm-runner        # or Ctrl+C
+git -C ~/rffm-wetspa pull
+git -C ~/rffm-simulation-engine pull
+cmake -S ~/rffm-wetspa/core -B ~/rffm-wetspa/build -DCMAKE_BUILD_TYPE=Release
+cmake --build ~/rffm-wetspa/build
+~/rffm/bin/pip install ~/rffm-wetspa/python ~/rffm-simulation-engine
+systemctl --user start rffm-runner
+```
+
+Settings and token stay as they are.
+
 ### Start it with your computer
 
 ```bash
@@ -84,10 +110,11 @@ It runs while you are signed in to the computer. `loginctl enable-linger` keeps 
 - Folder names are removed from log lines before they are sent.
 - It connects to an API on the internet only over HTTPS. The token gives access to nothing except your own runs, and
   you can unlink the computer in RFFM at any time.
-- When a run is cancelled, or the runner stops, the model and everything it started are stopped too. A run that the
-  runner had to leave goes back into the queue.
-- When the connection drops, the model keeps running and the runner tries again. If the API has given the job away in
-  the meantime (after 2 minutes), the run starts again.
+- It checks the options of a calibration itself, and passes each one to the model as a separate argument.
+- When a run is cancelled, or the runner stops, the model and everything it started are stopped too. The
+  output folder of a calibration stays. A run that the runner had to leave goes back into the queue.
+- When the connection drops, or the computer sleeps, the run continues afterwards. It stops only when
+  another of your computers took the job in the meantime (possible after 2 minutes), or when the job was lost three times.
 
 ## Getting started
 

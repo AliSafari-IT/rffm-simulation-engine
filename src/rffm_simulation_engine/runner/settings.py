@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 DEFAULT_PATH = Path("~/.config/rffm/runner.toml")
+MAX_WORKERS = 64
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 
@@ -26,6 +27,8 @@ class Settings:
     model_command: str = "rffm-wetspa"
     # Off by default: the results then hold the scores but not the observed discharge itself.
     include_observed: bool = False
+    # Model runs at the same time during a calibration.
+    workers: int = 1
 
 
 def load_settings(path: Path) -> Settings:
@@ -42,10 +45,12 @@ def load_settings(path: Path) -> Settings:
     for key, value in data.items():
         if key not in types:
             raise SettingsError(f'Unknown setting "{key}". Known: {", ".join(types)}.')
-        if type(value) is not (bool if types[key] is bool else str):
-            raise SettingsError(
-                f'"{key}" must be {"true or false" if types[key] is bool else "text"}.'
-            )
+        kind = types[key] if types[key] in (bool, int) else str
+        if type(value) is not kind:
+            names = {bool: "true or false", int: "a whole number", str: "text"}
+            raise SettingsError(f'"{key}" must be {names[kind]}.')
+    if not 1 <= data.get("workers", 1) <= MAX_WORKERS:
+        raise SettingsError(f'"workers" must be from 1 to {MAX_WORKERS}.')
     if not data.get("workspace"):
         raise SettingsError('"workspace" is missing: the folder that holds your model setups.')
 

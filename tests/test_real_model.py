@@ -1,6 +1,6 @@
 """Runs of the synthetic catchment with the real model. Skipped when it is not installed.
 
-The second test goes through a running rffm-backend-api. It needs RFFM_TEST_API_URL, the session
+The last test goes through a running rffm-backend-api. It needs RFFM_TEST_API_URL, the session
 cookie of a signed-in modeler in RFFM_TEST_COOKIE, and the token of a linked computer in
 RFFM_TEST_TOKEN.
 """
@@ -15,12 +15,22 @@ from pathlib import Path
 import pytest
 from conftest import TOKEN, FakeApi
 
+from rffm_simulation_engine.runner import work
 from rffm_simulation_engine.runner.api import Api
 from rffm_simulation_engine.runner.settings import Settings
 from rffm_simulation_engine.runner.work import Runner
 
 MODEL = shutil.which("rffm-wetspa")
 API_URL = os.environ.get("RFFM_TEST_API_URL")
+OPTIONS = {
+    "method": "dds",
+    "objective": "am",
+    "budget": 6,
+    "trajectories": 2,
+    "warmup_days": 5,
+    "validation_suffix": None,
+    "distributed": False,
+}
 
 pytestmark = pytest.mark.skipif(
     not (MODEL and os.environ.get("RFFM_WETSPA_BIN")),
@@ -32,6 +42,17 @@ pytestmark = pytest.mark.skipif(
 def synthetic(workspace: Path) -> Path:
     subprocess.run([MODEL, "synthetic", str(workspace / "synthetic"), "--steps", "60"], check=True)
     return workspace
+
+
+def check_calibration(results: dict, workspace: Path) -> None:
+    assert (results["format"], results["schema"]) == ("rffm-calibration", 1)
+    assert [run["name"] for run in results["runs"]] == ["reference", "calibrated"]
+    assert results["settings"]["budget"] == OPTIONS["budget"]
+    assert "q_obs_m3s" not in results["results"]["discharge"]
+    assert str(workspace) not in json.dumps(results)
+    folder = workspace / results["folder"]
+    assert folder.parent == workspace / "synthetic" / "calibrations"
+    assert (folder / "calibrated.json").is_file()
 
 
 def check_results(results: dict, workspace: Path) -> None:
@@ -49,8 +70,23 @@ def test_synthetic_catchment(synthetic: Path, api: FakeApi) -> None:
     check_results(api.of("results")[0], synthetic)
 
 
+def test_calibration_of_the_synthetic_catchment(
+    synthetic: Path, api: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(work, "HEARTBEAT_SECONDS", 0.05)
+    api.add_job("synthetic/config.json", "calibrate_basin", OPTIONS)
+    settings = Settings(
+        workspace=synthetic, token=TOKEN, api_url=api.url, model_command=MODEL, workers=2
+    )
+    assert Runner(settings, Api(api.url, TOKEN)).run_next()
+    assert api.of("failure") == []
+    check_calibration(api.of("results")[0], synthetic)
+    assert any("progress" in beat for beat in api.of("heartbeat"))
+
+
 @pytest.mark.skipif(not API_URL, reason="needs RFFM_TEST_API_URL")
-def test_synthetic_catchment_through_the_real_api(synthetic: Path) -> None:
+@pytest.mark.parametrize("job_type", ["run_package", "calibrate_basin"])
+def test_synthetic_catchment_through_the_real_api(synthetic: Path, job_type: str) -> None:
     token = os.environ["RFFM_TEST_TOKEN"]
     headers = {
         "Content-Type": "application/json",
@@ -64,10 +100,14 @@ def test_synthetic_catchment_through_the_real_api(synthetic: Path) -> None:
         with urllib.request.urlopen(request, timeout=20) as response:
             return json.load(response)
 
-    job = call("/api/jobs", {"type": "run_package", "config_path": "synthetic/config.json"})
+    body = {"type": job_type, "config_path": "synthetic/config.json"}
+    if job_type == "calibrate_basin":
+        body["options"] = OPTIONS
+    job = call("/api/jobs", body)
     settings = Settings(workspace=synthetic, token=token, api_url=API_URL, model_command=MODEL)
     while call(f"/api/jobs/{job['id']}")["status"] == "queued":
         assert Runner(settings, Api(API_URL, token)).run_next()
     finished = call(f"/api/jobs/{job['id']}")
     assert (finished["status"], finished["error"]) == ("succeeded", None)
-    check_results(call(f"/api/jobs/{job['id']}/results"), synthetic)
+    check = check_results if job_type == "run_package" else check_calibration
+    check(call(f"/api/jobs/{job['id']}/results"), synthetic)

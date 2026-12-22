@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import urllib.request
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -84,8 +85,35 @@ def test_calibration_of_the_synthetic_catchment(
     assert any("progress" in beat for beat in api.of("heartbeat"))
 
 
+def test_a_check_and_a_calibration_from_it(synthetic: Path, api: FakeApi) -> None:
+    settings = Settings(workspace=synthetic, token=TOKEN, api_url=api.url, model_command=MODEL)
+    api.add_job("synthetic/config.json", "inspection", {"validation_suffix": None})
+    assert Runner(settings, Api(api.url, TOKEN)).run_next()
+    assert api.of("failure") == []
+    [check] = api.of("results")
+    assert (check["format"], check["schema"], check["monthly"]) == ("rffm-inspection", 1, None)
+    assert str(synthetic) not in json.dumps(check)
+
+    first = date.fromisoformat(check["basin"]["start"][:10]) + timedelta(
+        days=10
+    )  # after the warm-up
+    setup = {
+        "calibration": {"start": str(first), "end": str(first + timedelta(days=39))},
+        "params": ["k_run", "ki"],
+        "ranges": {"ki": {"lower": 0.5, "upper": 8.0}},
+        "seed": 3,
+        "fingerprint": check["fingerprint"],
+    }
+    api.add_job("synthetic/config.json", "calibrate_basin", OPTIONS | setup)
+    assert Runner(settings, Api(api.url, TOKEN)).run_next()
+    assert api.of("failure") == []
+    results = api.of("results")[1]
+    check_calibration(results, synthetic)
+    assert {p["name"] for p in results["sensitivity"]["parameters"]} == {"k_run", "ki"}
+
+
 @pytest.mark.skipif(not API_URL, reason="needs RFFM_TEST_API_URL")
-@pytest.mark.parametrize("job_type", ["run_package", "calibrate_basin"])
+@pytest.mark.parametrize("job_type", ["run_package", "calibrate_basin", "inspection"])
 def test_synthetic_catchment_through_the_real_api(synthetic: Path, job_type: str) -> None:
     token = os.environ["RFFM_TEST_TOKEN"]
     headers = {
@@ -102,12 +130,15 @@ def test_synthetic_catchment_through_the_real_api(synthetic: Path, job_type: str
 
     body = {"type": job_type, "config_path": "synthetic/config.json"}
     if job_type == "calibrate_basin":
-        body["options"] = OPTIONS
+        body["options"] = OPTIONS | {"seed": 3}
     job = call("/api/jobs", body)
     settings = Settings(workspace=synthetic, token=token, api_url=API_URL, model_command=MODEL)
     while call(f"/api/jobs/{job['id']}")["status"] == "queued":
         assert Runner(settings, Api(API_URL, token)).run_next()
     finished = call(f"/api/jobs/{job['id']}")
     assert (finished["status"], finished["error"]) == ("succeeded", None)
-    check = check_results if job_type == "run_package" else check_calibration
-    check(call(f"/api/jobs/{job['id']}/results"), synthetic)
+    results = call(f"/api/jobs/{job['id']}/results")
+    if job_type == "inspection":
+        assert results["format"] == "rffm-inspection"
+    else:
+        (check_results if job_type == "run_package" else check_calibration)(results, synthetic)

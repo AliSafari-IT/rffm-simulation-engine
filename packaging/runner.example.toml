@@ -15,6 +15,10 @@ api_url = "https://rffm.cloud"
 # Send the observed discharge with the results. Default: false. The scores are always sent.
 # include_observed = true
 
+# Send monthly rainfall, evaporation and measured flow with a check of the input data, for the
+# charts of the calibration page. Default: false. The page then works without these charts.
+# share_monthly_values = true
+
 # Model runs at the same time during a calibration. Default: 1. More is faster, and needs more
 # processor cores and memory.
 # workers = 4

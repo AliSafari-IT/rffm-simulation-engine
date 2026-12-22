@@ -27,6 +27,9 @@ class Settings:
     model_command: str = "rffm-wetspa"
     # Off by default: the results then hold the scores but not the observed discharge itself.
     include_observed: bool = False
+    # Off by default: an input check then sends no measured values. When on, it sends the monthly
+    # rainfall, evaporation and flow for the charts.
+    share_monthly_values: bool = False
     # Model runs at the same time during a calibration.
     workers: int = 1
 

@@ -74,6 +74,15 @@ workspace, to the results file as `folder`.
 
 Set `workers` in the settings file to run several models at the same time. The website cannot change it.
 
+Before a calibration, the website asks for a check of the input data. The runner carries it out with
+`rffm-wetspa inspect`, which only reads and runs no model. A check waits while a calibration runs. When the data or the
+settings file changed after the check, the calibration does not start, and you are asked to check again.
+
+The check sends the periods, the names of the tables, the number of stations and cells, the starting values of the
+parameters and the problems it found. It sends no measured series. Set `share_monthly_values = true` in the settings
+file to also send monthly rainfall, evaporation and measured flow, so that the calibration page can show them in charts.
+The website cannot change this setting.
+
 ### Update the model and the runner
 
 Do this when no run is active, because a run that is stopped starts again from the beginning:
@@ -106,7 +115,8 @@ It runs while you are signed in to the computer. `loginctl enable-linger` keeps 
 
 - It only runs the model, and only with a configuration inside the workspace folder. Links that lead out are refused.
 - Observed discharge stays on the computer unless you set `include_observed = true` in the settings file. The API
-  cannot change this. The scores are always sent.
+  cannot change this. The scores are always sent. Monthly values stay on the computer unless you set
+  `share_monthly_values = true`.
 - Folder names are removed from log lines before they are sent.
 - It connects to an API on the internet only over HTTPS. The token gives access to nothing except your own runs, and
   you can unlink the computer in RFFM at any time.

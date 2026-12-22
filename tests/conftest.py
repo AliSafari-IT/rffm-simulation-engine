@@ -20,7 +20,7 @@ if sys.argv[2] == "--help":
         sys.exit(2)
     print("usage:")
     if not Path(__file__).with_name("old").exists():
-        print("--no-validation --progress-monthly")
+        print("--no-validation --progress-monthly --stop-file")
     sys.exit(0)
 if step == "bundle-calibration":
     config = config.parent.parent / "config.json"
@@ -36,6 +36,10 @@ if step in ("run", "calibrate-basin"):
         code = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"
         child = subprocess.Popen([sys.executable, "-c", code])
         (config.parent / "pids.txt").write_text(f"{os.getpid()} {child.pid}")
+    if plan.get("until_stopped"):
+        stop = Path(sys.argv[sys.argv.index("--stop-file") + 1])
+        while not stop.exists():
+            time.sleep(0.05)
     time.sleep(plan.get("seconds", 0))
     if plan.get("fail"):
         print("wetspa: error: bad soil class in /srv/private/soil.asc", file=sys.stderr)
@@ -59,6 +63,7 @@ class FakeApi:
     def __init__(self) -> None:
         self.jobs: list[dict] = []
         self.scores: list[list] = []
+        self.stop_after: int | None = None
         self.tokens: set[str | None] = set()
         self.received: list[tuple[str, dict]] = []
         self.answers: dict[str, list[tuple[int, dict | None]]] = {}
@@ -78,7 +83,9 @@ class FakeApi:
                     if new := body.get("scores"):
                         assert new["first"] == len(api.scores)
                         api.scores += new["values"]
-                    status, answer = 200, {"cancelled": False, "scores": len(api.scores)}
+                    stop = api.stop_after is not None and len(api.scores) >= api.stop_after
+                    answer = {"cancelled": False, "stop": stop, "scores": len(api.scores)}
+                    status = 200
                 else:
                     status, answer = 204, None
                 content = b"" if answer is None else json.dumps(answer).encode()

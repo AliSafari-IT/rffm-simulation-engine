@@ -125,6 +125,8 @@ It runs while you are signed in to the computer. `loginctl enable-linger` keeps 
 - It connects to an API on the internet only over HTTPS. The token gives access to nothing except your own runs, and
   you can unlink the computer in RFFM at any time.
 - It checks the options of a calibration itself, and passes each one to the model as a separate argument.
+- You can also end only the search of a calibration. The best values so far are then kept, and the statistics, the
+  validation and the results follow as usual. The runner hears of it within about half a minute.
 - When a run is cancelled, or the runner stops, the model and everything it started are stopped too. The
   output folder of a calibration stays. A run that the runner had to leave goes back into the queue.
 - When the connection drops, or the computer sleeps, the run continues afterwards. It stops only when

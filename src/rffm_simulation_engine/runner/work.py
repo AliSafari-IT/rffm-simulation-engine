@@ -93,22 +93,26 @@ class Runner:
         results = temporary / "results.json"
         progress = ProgressReport(temporary / "progress.json", self._settings.share_monthly_values)
         config = find_config(self._settings.workspace, job.config_path)
+        stop_file: Path | None = None  # set once this model can end its search early
 
         def report() -> None:
             lines = [clean(line) for line in list(log)]
+            can_stop = {"can_stop": stop_file is not None}
             news = progress.news()
             try:
-                answer = self._api.heartbeat(job, lines, news)
+                answer = self._api.heartbeat(job, lines, news | can_stop)
             except ApiRefused as problem:
                 # Hours of model runs must not be lost because of what is only shown.
                 if problem.status != 422 or not progress.leave_out_details():
                     raise
                 logger.warning("Job %s: progress without details. %s", job.id, problem)
-                answer = self._api.heartbeat(job, lines, progress.news())
+                answer = self._api.heartbeat(job, lines, progress.news() | can_stop)
             else:
                 progress.arrived(news, answer.get("scores"))
             if answer.get("cancelled") is True:
                 raise AttemptEnded("The run was cancelled.")
+            if answer.get("stop") is True and stop_file:
+                stop_file.touch()  # the model finishes with the best values so far
 
         def heartbeat() -> None:
             try:
@@ -172,6 +176,9 @@ class Runner:
             "calibrate-basin", "--progress-monthly"
         ):
             files.append("--progress-monthly")
+        if self._knows("calibrate-basin", "--stop-file"):
+            stop_file = temporary / "stop"
+            files += ["--stop-file", str(stop_file)]
         model("calibrate-basin", str(config), *files, workers, *options)
         # The last runs of the search ended after the last heartbeat.
         before = None

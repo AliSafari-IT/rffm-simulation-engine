@@ -88,6 +88,22 @@ def test_calibration_of_the_synthetic_catchment(
     assert not any("monthly" in beat for beat in beats)
 
 
+def test_a_stopped_calibration_keeps_the_best_values(
+    synthetic: Path, api: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(work, "HEARTBEAT_SECONDS", 0.05)
+    api.add_job("synthetic/config.json", "calibrate_basin", OPTIONS | {"budget": 400})
+    settings = Settings(workspace=synthetic, token=TOKEN, api_url=api.url, model_command=MODEL)
+    api.stop_after = 3
+    assert Runner(settings, Api(api.url, TOKEN)).run_next()
+    assert api.of("failure") == []
+    [results] = api.of("results")
+    assert results["stopped_early"] is True
+    assert 3 <= results["search_runs"] == len(api.scores) < 400
+    best = min(value for value, _ in api.scores)
+    assert results["stages"][-1]["objective_value"] == pytest.approx(best, rel=1e-4)
+
+
 def test_a_check_and_a_calibration_from_it(synthetic: Path, api: FakeApi) -> None:
     settings = Settings(workspace=synthetic, token=TOKEN, api_url=api.url, model_command=MODEL)
     api.add_job("synthetic/config.json", "inspection", {"validation_suffix": None})

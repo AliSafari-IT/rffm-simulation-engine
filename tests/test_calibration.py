@@ -50,8 +50,8 @@ def test_a_calibration_gets_its_options_and_a_folder_of_its_own(
         "-o",
         str(folder),
     ]
-    assert calibrate[4] == "--progress"
-    assert calibrate[6:] == [
+    assert (calibrate[4], calibrate[6]) == ("--progress", "--stop-file")
+    assert calibrate[8:] == [
         "--workers=4",
         "--method=dds",
         "--objective=am",
@@ -281,6 +281,34 @@ def test_details_that_are_refused_do_not_stop_a_calibration(
     api.answers["heartbeat"] = [(200, {"cancelled": False, "scores": 0}), (422, {"detail": "no"})]
     run_one(settings)
     assert api.of("heartbeat")[2]["progress"] == PROGRESS
+    assert len(api.of("results")) == 1
+
+
+def test_a_stop_request_ends_the_search_and_keeps_the_result(
+    settings: Settings, api: FakeApi, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(work, "HEARTBEAT_SECONDS", 0.1)
+    write_config(workspace, until_stopped=True)
+    add(api)
+    go_on, stop = ({"cancelled": False, "stop": value, "scores": 0} for value in (False, True))
+    # The answer with the request comes twice.
+    api.answers["heartbeat"] = [(200, answer) for answer in (go_on, go_on, stop, stop)]
+    run_one(settings)
+    assert [beat["can_stop"] for beat in api.of("heartbeat")][:3] == [False, True, True]
+    assert len(api.of("results")) == 1
+    assert api.of("failure") == []
+
+
+def test_an_older_model_cannot_be_stopped_early(
+    settings: Settings, api: FakeApi, workspace: Path, model: Path
+) -> None:
+    write_config(workspace, progress=json.dumps(PROGRESS))
+    model.with_name("old").touch()
+    add(api)
+    api.answers["heartbeat"] = [(200, {"cancelled": False, "stop": True})] * 2
+    run_one(settings)
+    assert "--stop-file" not in calls(workspace)[0]
+    assert not any(beat["can_stop"] for beat in api.of("heartbeat"))
     assert len(api.of("results")) == 1
 
 

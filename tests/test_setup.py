@@ -74,7 +74,7 @@ def test_the_setup_becomes_arguments_of_the_model(
     write_config(workspace)
     add(api, OPTIONS | SETUP)
     run_one(settings)
-    assert calls(workspace)[0][13:] == [
+    assert calls(workspace)[0][15:] == [
         "--seed=7",
         "--calibration=2002-01-01..2005-12-31",
         "--validation=2006-01-01..2008-12-31",
@@ -85,7 +85,7 @@ def test_the_setup_becomes_arguments_of_the_model(
 
     add(api, OPTIONS | {"calibration": SETUP["calibration"]})
     run_one(settings)
-    assert calls(workspace)[2][13:] == [
+    assert calls(workspace)[2][15:] == [
         "--calibration=2002-01-01..2005-12-31",
         "--no-validation",
         "--semi-only",

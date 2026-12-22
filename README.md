@@ -81,7 +81,11 @@ settings file changed after the check, the calibration does not start, and you a
 The check sends the periods, the names of the tables, the number of stations and cells, the starting values of the
 parameters and the problems it found. It sends no measured series. Set `share_monthly_values = true` in the settings
 file to also send monthly rainfall, evaporation and measured flow, so that the calibration page can show them in charts.
-The website cannot change this setting.
+During a calibration it then also sends the monthly measured flow and that of the best run, for the calibration years
+only. The website cannot change this setting.
+
+During a calibration the runner sends the score of every run of the search, the best parameter values so far and the
+sensitivity, so that you can follow it on the website.
 
 ### Update the model and the runner
 

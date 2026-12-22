@@ -82,7 +82,10 @@ def test_calibration_of_the_synthetic_catchment(
     assert Runner(settings, Api(api.url, TOKEN)).run_next()
     assert api.of("failure") == []
     check_calibration(api.of("results")[0], synthetic)
-    assert any("progress" in beat for beat in api.of("heartbeat"))
+    beats = [beat.get("progress", {}) for beat in api.of("heartbeat")]
+    assert len(api.scores) == OPTIONS["budget"]
+    assert any("best_parameters" in beat for beat in beats)
+    assert not any("monthly" in beat for beat in beats)
 
 
 def test_a_check_and_a_calibration_from_it(synthetic: Path, api: FakeApi) -> None:

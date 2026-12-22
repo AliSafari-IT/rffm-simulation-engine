@@ -1,15 +1,11 @@
-"""What comes from outside: the options of a job, and the progress file of a calibration."""
+"""The options of a calibration, which come from outside, and its output folder."""
 
-import json
 import math
 import re
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 from typing import Any
-
-MAX_PROGRESS_BYTES = 10_000
-STEPS = ("reference", "sensitivity", "calibration", "validation")
 
 _METHODS = ("dds", "sce", "de", "gml", "lhs")
 _OBJECTIVES = ("nse", "am", "log_nse", "kge", "sse", "boxcox", "boxcox_arima")
@@ -19,7 +15,7 @@ class NotAllowed(Exception):
     """An option that this runner does not accept, whatever the API says."""
 
 
-def _whole(low: int, high: int) -> Callable[[Any], bool]:
+def whole(low: int, high: int) -> Callable[[Any], bool]:
     return lambda value: type(value) is int and low <= value <= high
 
 
@@ -71,7 +67,7 @@ def _parameters(options: dict) -> list[str]:
             raise NotAllowed('The calibration option "ranges" has a wrong value.')
         for name, limits in ranges.items():
             valid = _name(name) and isinstance(limits, dict) and limits.keys() == {"lower", "upper"}
-            if not (valid and all(_finite(v) for v in limits.values())):
+            if not (valid and all(is_finite(v) for v in limits.values())):
                 raise NotAllowed('The calibration option "ranges" has a wrong value.')
             if not limits["lower"] < limits["upper"]:
                 raise NotAllowed('The calibration option "ranges" has a wrong value.')
@@ -83,7 +79,7 @@ def _name(value: Any) -> bool:
     return isinstance(value, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,30}", value) is not None
 
 
-def _finite(value: Any) -> bool:
+def is_finite(value: Any) -> bool:
     return type(value) in (int, float) and math.isfinite(value)
 
 
@@ -95,11 +91,11 @@ SETUP = ("calibration", "validation", "params", "ranges", "seed", "fingerprint")
 _OPTIONS: dict[str, tuple[str, Callable[[Any], bool]]] = {
     "method": ("--method", lambda value: value in _METHODS),
     "objective": ("--objective", lambda value: value in _OBJECTIVES),
-    "budget": ("--budget", _whole(0, 5000)),
-    "trajectories": ("--trajectories", _whole(2, 100)),
-    "warmup_days": ("--warmup-days", _whole(0, 3650)),
+    "budget": ("--budget", whole(0, 5000)),
+    "trajectories": ("--trajectories", whole(2, 100)),
+    "warmup_days": ("--warmup-days", whole(0, 3650)),
     "validation_suffix": ("--validation-suffix", _suffix),
-    "seed": ("--seed", _whole(0, 2**31 - 1)),
+    "seed": ("--seed", whole(0, 2**31 - 1)),
 }
 # Not one argument each, or not an argument at all. Checked in a function of their own.
 _OTHERS = ("distributed", "calibration", "validation", "params", "ranges", "fingerprint")
@@ -166,32 +162,3 @@ def new_output_folder(basin: Path, workspace: Path, job_id: str) -> Path:
             return folder
         except FileExistsError:
             number += 1
-
-
-def read_progress(file: Path) -> dict | None:
-    """The progress as the API accepts it, or None when the file is missing or damaged.
-
-    A calibration takes hours, so a problem with this file must never stop it.
-    """
-    try:
-        with file.open("rb") as stream:
-            data = json.loads(stream.read(MAX_PROGRESS_BYTES))
-    except (OSError, ValueError, RecursionError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    count = _whole(0, 10_000_000)
-    valid = (
-        data.get("step") in STEPS
-        and data.get("model") in ("semi", "distributed", None)
-        and count(data.get("done"))
-        and count(data.get("total"))
-        and all(_number(data.get(key)) for key in ("objective_value", "am"))
-    )
-    if not valid:
-        return None
-    return {k: data.get(k) for k in ("step", "model", "done", "total", "objective_value", "am")}
-
-
-def _number(value: Any) -> bool:
-    return value is None or _finite(value)

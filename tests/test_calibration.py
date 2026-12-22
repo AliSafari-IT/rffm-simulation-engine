@@ -9,7 +9,7 @@ from conftest import FakeApi
 from test_runner import calls, is_running, run_one, write_config
 
 from rffm_simulation_engine.runner import work
-from rffm_simulation_engine.runner.calibration import read_progress
+from rffm_simulation_engine.runner.progress import ProgressReport, read_progress
 from rffm_simulation_engine.runner.settings import Settings
 
 OPTIONS = {
@@ -196,6 +196,92 @@ def test_wrong_progress_is_left_out(tmp_path: Path, wrong: dict) -> None:
     assert read_progress(file) == PROGRESS
     file.write_text(json.dumps(PROGRESS | wrong))
     assert read_progress(file) is None
+
+
+DETAILS = {
+    "best_parameters": {"kg": 0.01},
+    "sensitivity": [{"name": "kg", "am": 0.3}],
+    "monthly": {"months": ["2002-01"], "observed_m3s": [1.0], "simulated_m3s": [None]},
+}
+
+
+def test_every_score_is_sent_once_and_the_rest_only_when_it_changed(tmp_path: Path) -> None:
+    file = tmp_path / "progress.json"
+    scores = [[i / 10, None] for i in range(2300)]
+    report = ProgressReport(file, monthly=True)
+    assert report.news() == {}
+
+    def write(count: int, **more: object) -> None:
+        file.write_text(json.dumps(PROGRESS | DETAILS | {"scores": scores[:count]} | more))
+
+    write(2)
+    first = report.news()
+    assert first == {
+        "progress": PROGRESS | DETAILS,
+        "scores": {"first": 0, "values": scores[:2]},
+    }
+    assert report.news() == first  # it did not arrive
+    report.arrived(first, 2)
+    assert report.news() == {"progress": PROGRESS}
+
+    write(2300, best_parameters={"kg": 0.02}, scores_from=1)
+    for expected in (1002, 2002, 2300):
+        news = report.news()
+        assert news["scores"]["first"] == report.stored
+        report.arrived(news, report.stored + len(news["scores"]["values"]))
+        assert report.stored == expected
+    assert "scores" not in report.news()
+
+    write(2300)
+    report.arrived(report.news(), None)  # an API from before the scores
+    assert "scores" not in report.news()
+
+
+def test_monthly_flow_stays_here_unless_it_may_be_shared(tmp_path: Path) -> None:
+    file = tmp_path / "progress.json"
+    file.write_text(json.dumps(PROGRESS | DETAILS))
+    assert "monthly" not in ProgressReport(file, monthly=False).news()["progress"]
+    wrong = {
+        "best_parameters": {"/srv/private": 1.0},
+        "sensitivity": [3],
+        "monthly": {"months": []},
+        "scores": [[1.0, 0.5], ["x", 1.0], [0.5, 0.6]],
+        "path": "/srv/private",
+    }
+    file.write_text(json.dumps(PROGRESS | wrong))
+    assert ProgressReport(file, monthly=True).news() == {
+        "progress": PROGRESS,
+        "scores": {"first": 0, "values": [[1.0, 0.5]]},
+    }
+
+
+@pytest.mark.parametrize("shared", [True, False])
+def test_the_last_scores_are_sent_before_the_results(
+    settings: Settings, api: FakeApi, workspace: Path, shared: bool
+) -> None:
+    content = PROGRESS | DETAILS | {"scores": [[0.5, 0.1]] * 1500}
+    write_config(workspace, progress=json.dumps(content))
+    add(api)
+    stored = [{"cancelled": False, "scores": n} for n in (0, 1000, 1500, 1500)]
+    first, *others = [(200, answer) for answer in stored]
+    api.answers["heartbeat"] = [first, (503, None), *others]
+    run_one(replace(settings, share_monthly_values=shared), [])
+    sent = [beat["scores"] for beat in api.of("heartbeat") if "scores" in beat]
+    assert [(part["first"], len(part["values"])) for part in sent][-1] == (1000, 500)
+    assert [name for name, _ in api.received][-1] == "results"
+    assert ("--progress-monthly" in calls(workspace)[0]) is shared
+    assert any("monthly" in beat.get("progress", {}) for beat in api.of("heartbeat")) is shared
+
+
+def test_details_that_are_refused_do_not_stop_a_calibration(
+    settings: Settings, api: FakeApi, workspace: Path
+) -> None:
+    write_config(workspace, progress=json.dumps(PROGRESS | DETAILS))
+    add(api)
+    api.answers["heartbeat"] = [(200, {"cancelled": False, "scores": 0}), (422, {"detail": "no"})]
+    run_one(settings)
+    assert api.of("heartbeat")[2]["progress"] == PROGRESS
+    assert len(api.of("results")) == 1
 
 
 def test_cancelling_stops_all_model_runs_and_keeps_the_folder(

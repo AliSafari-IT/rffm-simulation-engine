@@ -177,11 +177,11 @@ def test_stopping_the_runner_stops_the_model(
     runner = Runner(settings, Api(settings.api_url, TOKEN))
     beats = []
 
-    def interrupt(*args: object) -> bool:
+    def interrupt(*args: object) -> dict:
         beats.append(args)
         if len(beats) == 3:
             raise KeyboardInterrupt
-        return False
+        return {}
 
     monkeypatch.setattr(runner._api, "heartbeat", interrupt)
     with pytest.raises(KeyboardInterrupt):

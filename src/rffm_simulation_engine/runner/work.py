@@ -17,11 +17,11 @@ from .calibration import (
     expected_fingerprint,
     new_output_folder,
     option_arguments,
-    read_progress,
     suffix_arguments,
 )
 from .privacy import PathRemover
 from .process import LOG_LINES, run_program
+from .progress import ProgressReport
 from .settings import Settings
 
 POLL_SECONDS = 10
@@ -90,19 +90,32 @@ class Runner:
             raise JobFailed(
                 "This runner only knows the job types run_package, calibrate_basin and inspection."
             )
-        results, progress = temporary / "results.json", temporary / "progress.json"
+        results = temporary / "results.json"
+        progress = ProgressReport(temporary / "progress.json", self._settings.share_monthly_values)
         config = find_config(self._settings.workspace, job.config_path)
+
+        def report() -> None:
+            lines = [clean(line) for line in list(log)]
+            news = progress.news()
+            try:
+                answer = self._api.heartbeat(job, lines, news)
+            except ApiRefused as problem:
+                # Hours of model runs must not be lost because of what is only shown.
+                if problem.status != 422 or not progress.leave_out_details():
+                    raise
+                logger.warning("Job %s: progress without details. %s", job.id, problem)
+                answer = self._api.heartbeat(job, lines, progress.news())
+            else:
+                progress.arrived(news, answer.get("scores"))
+            if answer.get("cancelled") is True:
+                raise AttemptEnded("The run was cancelled.")
 
         def heartbeat() -> None:
             try:
-                lines = [clean(line) for line in list(log)]
-                cancelled = self._api.heartbeat(job, lines, read_progress(progress))
+                report()
             except ApiUnavailable as problem:
                 # The model keeps running, because the connection may be back before the end.
                 logger.warning("Job %s: heartbeat not sent. %s", job.id, problem)
-            else:
-                if cancelled:
-                    raise AttemptEnded("The run was cancelled.")
 
         def model(step: str, *arguments: str) -> None:
             command = [self._settings.model_command, step, *arguments]
@@ -154,14 +167,30 @@ class Runner:
         except OSError as error:
             raise JobFailed(f"Cannot make the output folder: {error.strerror}.") from None
         workers = f"--workers={self._settings.workers}"
-        files = ["-o", str(output), "--progress", str(progress)]
+        files = ["-o", str(output), "--progress", str(progress.file)]
+        if self._settings.share_monthly_values and self._knows(
+            "calibrate-basin", "--progress-monthly"
+        ):
+            files.append("--progress-monthly")
         model("calibrate-basin", str(config), *files, workers, *options)
+        # The last runs of the search ended after the last heartbeat.
+        before = None
+        while progress.stored != before:
+            before = progress.stored
+            self._deliver(report)
         model("bundle-calibration", str(output), "-o", str(results), *observed)
         folder = output.relative_to(self._settings.workspace.resolve())
         return add_folder(read_results(results), folder)
 
     def _check_model(self, step: str, option: str = "") -> None:
         """Stop when the installed model does not know this step, or this option of it."""
+        if not self._knows(step, option):
+            raise JobFailed(
+                "The rffm-wetspa on this computer is too old for this job. "
+                "Update it as the README of the runner describes, and try again."
+            )
+
+    def _knows(self, step: str, option: str) -> bool:
         try:
             answer = subprocess.run(
                 [self._settings.model_command, step, "--help"],
@@ -173,11 +202,7 @@ class Runner:
             raise JobFailed(f"The model program did not start: {error.strerror}.") from None
         except subprocess.TimeoutExpired:
             raise JobFailed("The model program does not answer.") from None
-        if answer.returncode != 0 or option.encode() not in answer.stdout:
-            raise JobFailed(
-                "The rffm-wetspa on this computer is too old for this job. "
-                "Update it as the README of the runner describes, and try again."
-            )
+        return answer.returncode == 0 and option.encode() in answer.stdout
 
     def _deliver(self, send: Callable[[], None]) -> None:
         """Send the outcome of a run, and keep trying while the API cannot be reached."""

@@ -18,7 +18,9 @@ step, config = sys.argv[1], Path(sys.argv[2])
 if sys.argv[2] == "--help":
     if step == "inspect" and Path(__file__).with_name("old").exists():
         sys.exit(2)
-    print("usage:" if Path(__file__).with_name("old").exists() else "usage: --no-validation")
+    print("usage:")
+    if not Path(__file__).with_name("old").exists():
+        print("--no-validation --progress-monthly")
     sys.exit(0)
 if step == "bundle-calibration":
     config = config.parent.parent / "config.json"
@@ -56,6 +58,7 @@ class FakeApi:
 
     def __init__(self) -> None:
         self.jobs: list[dict] = []
+        self.scores: list[list] = []
         self.tokens: set[str | None] = set()
         self.received: list[tuple[str, dict]] = []
         self.answers: dict[str, list[tuple[int, dict | None]]] = {}
@@ -72,7 +75,10 @@ class FakeApi:
                 elif message == "next" and api.jobs:
                     status, answer = 200, api.jobs.pop(0)
                 elif message == "heartbeat":
-                    status, answer = 200, {"cancelled": False}
+                    if new := body.get("scores"):
+                        assert new["first"] == len(api.scores)
+                        api.scores += new["values"]
+                    status, answer = 200, {"cancelled": False, "scores": len(api.scores)}
                 else:
                     status, answer = 204, None
                 content = b"" if answer is None else json.dumps(answer).encode()

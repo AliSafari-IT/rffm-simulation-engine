@@ -22,6 +22,9 @@ if sys.argv[2] == "--help":
     if not Path(__file__).with_name("old").exists():
         print("--no-validation --progress --progress-monthly --stop-file")
     sys.exit(0)
+if step == "list-basins":
+    Path(sys.argv[4]).write_text(Path(__file__).with_name("list.json").read_text())
+    sys.exit(0)
 if step == "bundle-calibration":
     config = config.parent.parent / "config.json"
 plan = json.loads(config.read_text())
@@ -63,6 +66,7 @@ class FakeApi:
     def __init__(self) -> None:
         self.jobs: list[dict] = []
         self.scores: list[list] = []
+        self.removed: list[str] = []
         self.stop_after: int | None = None
         self.tokens: set[str | None] = set()
         self.received: list[tuple[str, dict]] = []
@@ -96,6 +100,11 @@ class FakeApi:
                 self.wfile.write(content)
 
             do_PUT = do_POST
+
+            def do_DELETE(self) -> None:
+                api.removed.append(self.path)
+                self.send_response(204)
+                self.end_headers()
 
             def log_message(self, *args: object) -> None:
                 pass

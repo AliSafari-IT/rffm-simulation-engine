@@ -76,6 +76,12 @@ class Api:
     def send_results(self, job: Job, content: bytes) -> None:
         self._send("PUT", self._attempt(job, "results"), content)
 
+    def send_basins(self, basins: dict) -> None:
+        self._send("PUT", "/api/runner/basins", basins)
+
+    def remove_basins(self) -> None:
+        self._send("DELETE", "/api/runner/basins", b"")
+
     @staticmethod
     def _attempt(job: Job, message: str) -> str:
         job_id, attempt_id = quote(job.id, safe=""), quote(job.attempt_id, safe="")

@@ -88,6 +88,17 @@ During a model run the runner sends about every 10 seconds how far the model is 
 During a calibration the runner sends the score of every run of the search, the best parameter values so far and the
 sensitivity, so that you can follow it on the website.
 
+### The list of basins
+
+So that you can choose a basin on the website instead of typing its path, the runner looks for settings files in the
+workspace folder with `rffm-wetspa list-basins`. It looks when it starts, after each run and about once a minute while it
+waits, and sends the list when something changed. The list holds the path of each settings file inside the workspace, its
+title, the endings of second sets of tables and what is wrong with a file that cannot be used. It holds nothing from the
+tables and maps. Only you can see it.
+
+Set `share_basin_list = false` in the settings file to keep the list on this computer. RFFM then removes the list it has,
+and you type the path of the settings file yourself.
+
 ### Update the model and the runner
 
 Do this when no run is active, because a run that is stopped starts again from the beginning:
@@ -123,6 +134,7 @@ It runs while you are signed in to the computer. `loginctl enable-linger` keeps 
 - Observed discharge stays on the computer unless you set `include_observed = true` in the settings file. The API
   cannot change this. The scores are always sent. Monthly values stay on the computer unless you set
   `share_monthly_values = true`.
+- The names of the basins in the workspace are sent, unless you set `share_basin_list = false`.
 - Folder names are removed from log lines before they are sent.
 - It connects to an API on the internet only over HTTPS. The token gives access to nothing except your own runs, and
   you can unlink the computer in RFFM at any time.

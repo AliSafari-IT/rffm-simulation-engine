@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import urllib.request
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from conftest import TOKEN, FakeApi
 
 from rffm_simulation_engine.runner import work
 from rffm_simulation_engine.runner.api import Api
+from rffm_simulation_engine.runner.basins import find_basins
 from rffm_simulation_engine.runner.settings import Settings
 from rffm_simulation_engine.runner.work import Runner
 
@@ -43,6 +45,13 @@ pytestmark = pytest.mark.skipif(
 def synthetic(workspace: Path) -> Path:
     subprocess.run([MODEL, "synthetic", str(workspace / "synthetic"), "--steps", "60"], check=True)
     return workspace
+
+
+def test_the_model_lists_the_basin(settings: Settings, synthetic: Path) -> None:
+    found = find_basins(replace(settings, model_command=str(MODEL)))
+    [basin] = found["settings"]
+    assert (basin["path"], basin["kind"]) == ("synthetic/config.json", "basin")
+    assert (basin["problem"], found["truncated"]) == (None, False)
 
 
 def check_calibration(results: dict, workspace: Path) -> None:

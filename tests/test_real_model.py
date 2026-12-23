@@ -63,12 +63,16 @@ def check_results(results: dict, workspace: Path) -> None:
     assert str(workspace) not in json.dumps(results)
 
 
-def test_synthetic_catchment(synthetic: Path, api: FakeApi) -> None:
+def test_synthetic_catchment(
+    synthetic: Path, api: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(work, "RUN_HEARTBEAT_SECONDS", 0.05)
     api.add_job("synthetic/config.json")
     settings = Settings(workspace=synthetic, token=TOKEN, api_url=api.url, model_command=MODEL)
     assert Runner(settings, Api(api.url, TOKEN)).run_next()
     assert api.of("failure") == []
     check_results(api.of("results")[0], synthetic)
+    assert api.of("heartbeat")[-1]["progress"]["step"] == "writing"
 
 
 def test_calibration_of_the_synthetic_catchment(

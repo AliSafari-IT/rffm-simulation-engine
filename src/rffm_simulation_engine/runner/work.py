@@ -22,10 +22,11 @@ from .calibration import (
 from .privacy import PathRemover
 from .process import LOG_LINES, run_program
 from .progress import ProgressReport
-from .settings import Settings
+from .settings import Settings, SettingsError
 
 POLL_SECONDS = 10
 HEARTBEAT_SECONDS = 30
+RUN_HEARTBEAT_SECONDS = 10  # a single model run may take only a minute
 RETRY_SECONDS = 5
 HELP_SECONDS = 60
 MAX_WAIT_SECONDS = 300
@@ -40,15 +41,23 @@ class JobFailed(Exception):
 
 class Runner:
     def __init__(
-        self, settings: Settings, api: Api, sleep: Callable[[float], None] = time.sleep
+        self,
+        settings: Settings,
+        api: Api,
+        sleep: Callable[[float], None] = time.sleep,
+        reload: Callable[[], Settings] | None = None,
     ) -> None:
         self._settings = settings
         self._api = api
         self._sleep = sleep
+        self._reload = reload
+        self._problem = ""
 
     def run_forever(self) -> None:
         wait = POLL_SECONDS
         while True:
+            if self._use_new_settings():
+                wait = POLL_SECONDS
             try:
                 worked = self.run_next()
             except (ApiUnavailable, ApiRefused) as problem:
@@ -59,6 +68,26 @@ class Runner:
             wait = POLL_SECONDS
             if not worked:
                 self._sleep(POLL_SECONDS)
+
+    def _use_new_settings(self) -> bool:
+        """A computer that was linked again has a new token, and the old one gets no runs."""
+        if self._reload is None:
+            return False
+        try:
+            settings = self._reload()
+        except SettingsError as problem:
+            # Somebody may be writing the file right now, so the old settings stay.
+            if str(problem) != self._problem:
+                logger.warning("The changed settings are not used. %s", problem)
+            self._problem = str(problem)
+            return False
+        self._problem = ""
+        if settings == self._settings:
+            return False
+        self._settings = settings
+        self._api = Api(settings.api_url, settings.token)
+        logger.info("The settings or the token changed. The new ones are used from now on.")
+        return True
 
     def run_next(self) -> bool:
         """Carry out one job. Returns False when none is waiting."""
@@ -98,17 +127,17 @@ class Runner:
         def report() -> None:
             lines = [clean(line) for line in list(log)]
             can_stop = {"can_stop": stop_file is not None}
-            news = progress.news()
-            try:
-                answer = self._api.heartbeat(job, lines, news | can_stop)
-            except ApiRefused as problem:
-                # Hours of model runs must not be lost because of what is only shown.
-                if problem.status != 422 or not progress.leave_out_details():
-                    raise
-                logger.warning("Job %s: progress without details. %s", job.id, problem)
-                answer = self._api.heartbeat(job, lines, progress.news() | can_stop)
-            else:
-                progress.arrived(news, answer.get("scores"))
+            while True:
+                news = progress.news()
+                try:
+                    answer = self._api.heartbeat(job, lines, news | can_stop)
+                    break
+                except ApiRefused as problem:
+                    # Hours of model runs must not be lost because of what is only shown.
+                    if problem.status != 422 or not news or not progress.leave_out_details():
+                        raise
+                    logger.warning("Job %s: progress with less details. %s", job.id, problem)
+            progress.arrived(news, answer.get("scores"))
             if answer.get("cancelled") is True:
                 raise AttemptEnded("The run was cancelled.")
             if answer.get("stop") is True and stop_file:
@@ -121,10 +150,10 @@ class Runner:
                 # The model keeps running, because the connection may be back before the end.
                 logger.warning("Job %s: heartbeat not sent. %s", job.id, problem)
 
-        def model(step: str, *arguments: str) -> None:
+        def model(step: str, *arguments: str, every: float = HEARTBEAT_SECONDS) -> None:
             command = [self._settings.model_command, step, *arguments]
             try:
-                code = run_program(command, config.parent, log, heartbeat, HEARTBEAT_SECONDS)
+                code = run_program(command, config.parent, log, heartbeat, every)
             except OSError as error:
                 raise JobFailed(f"The model program did not start: {error.strerror}.") from None
             if code != 0:
@@ -133,7 +162,9 @@ class Runner:
         heartbeat()  # hears at once about a run that was cancelled in the meantime
         observed = ["--include-observed"] if self._settings.include_observed else []
         if job.type == "run_package":
-            model("run", str(config))
+            follow = ["--progress", str(progress.file)] if self._knows("run", "--progress") else []
+            model("run", str(config), *follow, every=RUN_HEARTBEAT_SECONDS)
+            heartbeat()  # packing the results takes a moment too
             model("bundle", str(config), "-o", str(results), *observed)
             return read_results(results)
 

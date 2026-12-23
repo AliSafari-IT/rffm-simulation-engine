@@ -30,6 +30,9 @@ class Settings:
     # Off by default: an input check then sends no measured values. When on, it sends the monthly
     # rainfall, evaporation and flow for the charts.
     share_monthly_values: bool = False
+    # On by default: the names and titles of the settings files in the workspace, so that the
+    # modeler can choose one on the website. Never what is in the tables.
+    share_basin_list: bool = True
     # Model runs at the same time during a calibration.
     workers: int = 1
 

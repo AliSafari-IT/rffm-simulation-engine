@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .api import Api, ApiRefused, ApiUnavailable, AttemptEnded, Job
+from .basins import BasinReport
 from .calibration import (
     SETUP,
     NotAllowed,
@@ -52,12 +53,16 @@ class Runner:
         self._sleep = sleep
         self._reload = reload
         self._problem = ""
+        self._basins = BasinReport(settings, api)
 
     def run_forever(self) -> None:
         wait = POLL_SECONDS
+        worked = False
         while True:
             if self._use_new_settings():
                 wait = POLL_SECONDS
+            self._basins.tell(now=worked)  # a calibration leaves new settings behind
+            worked = False
             try:
                 worked = self.run_next()
             except (ApiUnavailable, ApiRefused) as problem:
@@ -86,6 +91,7 @@ class Runner:
             return False
         self._settings = settings
         self._api = Api(settings.api_url, settings.token)
+        self._basins = BasinReport(self._settings, self._api)
         logger.info("The settings or the token changed. The new ones are used from now on.")
         return True
 

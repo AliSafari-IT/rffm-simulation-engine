@@ -9,7 +9,7 @@ from conftest import TOKEN, FakeApi
 
 from rffm_simulation_engine.runner import process, work
 from rffm_simulation_engine.runner.api import Api, ApiRefused, ApiUnavailable
-from rffm_simulation_engine.runner.settings import Settings
+from rffm_simulation_engine.runner.settings import Settings, SettingsError
 from rffm_simulation_engine.runner.work import Runner
 
 
@@ -45,7 +45,7 @@ def test_a_run_sends_results_without_observations(
     assert api.of("results") == [{"format": "rffm-results", "schema": 1, "observed": False}]
     assert api.of("failure") == []
     run, bundle = calls(workspace)
-    assert run == ["run", str(workspace / "basin" / "config.json")]
+    assert run[:3] == ["run", str(workspace / "basin" / "config.json"), "--progress"]
     assert bundle[:2] == ["bundle", str(workspace / "basin" / "config.json")]
     assert not run_one(settings)
 
@@ -154,7 +154,7 @@ def test_cancelling_stops_the_model_and_its_children(
     monkeypatch: pytest.MonkeyPatch,
     answer: tuple,
 ) -> None:
-    monkeypatch.setattr(work, "HEARTBEAT_SECONDS", 1)
+    monkeypatch.setattr(work, "RUN_HEARTBEAT_SECONDS", 1)
     write_config(workspace, seconds=60, child=True)
     api.add_job("basin/config.json")
     api.answers["heartbeat"] = [(200, {"cancelled": False})] * 2 + [answer]
@@ -172,7 +172,7 @@ def test_stopping_the_runner_stops_the_model(
     settings: Settings, api: FakeApi, workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     write_config(workspace, seconds=60, child=True)
-    monkeypatch.setattr(work, "HEARTBEAT_SECONDS", 1)
+    monkeypatch.setattr(work, "RUN_HEARTBEAT_SECONDS", 1)
     api.add_job("basin/config.json")
     runner = Runner(settings, Api(settings.api_url, TOKEN))
     beats = []
@@ -194,7 +194,7 @@ def test_stopping_the_runner_stops_the_model(
 def test_lost_heartbeats_and_uploads_are_survived(
     settings: Settings, api: FakeApi, workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(work, "HEARTBEAT_SECONDS", 0.3)
+    monkeypatch.setattr(work, "RUN_HEARTBEAT_SECONDS", 0.3)
     write_config(workspace, seconds=1)
     api.add_job("basin/config.json")
     api.answers["heartbeat"] = [(503, None)] * 2
@@ -209,7 +209,7 @@ def test_lost_heartbeats_and_uploads_are_survived(
 def test_a_runner_that_loses_access_stops_the_model(
     settings: Settings, api: FakeApi, workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(work, "HEARTBEAT_SECONDS", 1)
+    monkeypatch.setattr(work, "RUN_HEARTBEAT_SECONDS", 1)
     write_config(workspace, seconds=60, child=True)
     api.add_job("basin/config.json")
     refused = (401, {"detail": "This computer is not linked."})
@@ -262,3 +262,69 @@ def test_a_long_log_keeps_only_the_last_lines(tmp_path: Path) -> None:
     assert len(log) == process.LOG_LINES
     assert max(map(len, log)) == process.LINE_LENGTH
     assert os.path.isdir(tmp_path)
+
+
+RUNNING = {"step": "simulation", "model": "semi", "done": 40, "total": 100, "seconds_left": 90}
+
+
+def test_a_model_run_tells_how_far_it_is(
+    settings: Settings, api: FakeApi, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(work, "RUN_HEARTBEAT_SECONDS", 0.2)
+    write_config(workspace, seconds=1, progress=json.dumps(RUNNING | {"folder": "/srv/private"}))
+    api.add_job("basin/config.json")
+    run_one(settings)
+    assert api.of("heartbeat")[-1]["progress"] == RUNNING
+    assert len(api.of("results")) == 1
+
+
+def test_an_api_that_does_not_know_this_progress_does_not_stop_the_run(
+    settings: Settings, api: FakeApi, workspace: Path
+) -> None:
+    write_config(workspace, progress=json.dumps(RUNNING))
+    api.add_job("basin/config.json")
+    refused = (422, {"detail": "unknown step"})
+    api.answers["heartbeat"] = [(200, {"cancelled": False}), refused, refused]
+    run_one(settings)
+    assert "progress" not in api.of("heartbeat")[-1]
+    assert len(api.of("results")) == 1
+
+
+def test_an_older_model_runs_without_progress(
+    settings: Settings, api: FakeApi, workspace: Path, model: Path
+) -> None:
+    model.with_name("old").touch()
+    write_config(workspace)
+    api.add_job("basin/config.json")
+    run_one(settings)
+    assert "--progress" not in calls(workspace)[0]
+    assert len(api.of("results")) == 1
+
+
+def test_a_new_token_is_used_without_a_restart(
+    settings: Settings, api: FakeApi, workspace: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    class Done(Exception):
+        pass
+
+    write_config(workspace)
+    new = "rffm_" + "n" * 40
+    broken = SettingsError("There is no token yet.")
+    steps = [settings, broken, broken, replace(settings, token=new), Done()]
+
+    def reload() -> Settings:
+        step = steps.pop(0)
+        if len(steps) == 1:
+            api.tokens.clear()
+            api.add_job("basin/config.json")
+        if isinstance(step, Exception):
+            raise step
+        return step
+
+    client = Api(settings.api_url, TOKEN)
+    with pytest.raises(Done):
+        Runner(settings, client, sleep=lambda seconds: None, reload=reload).run_forever()
+    assert api.tokens == {f"Bearer {new}"}
+    assert len(api.of("results")) == 1
+    assert caplog.text.count("There is no token yet.") == 1
+    assert new not in caplog.text

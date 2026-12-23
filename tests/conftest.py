@@ -20,7 +20,7 @@ if sys.argv[2] == "--help":
         sys.exit(2)
     print("usage:")
     if not Path(__file__).with_name("old").exists():
-        print("--no-validation --progress-monthly --stop-file")
+        print("--no-validation --progress --progress-monthly --stop-file")
     sys.exit(0)
 if step == "bundle-calibration":
     config = config.parent.parent / "config.json"
@@ -28,7 +28,7 @@ plan = json.loads(config.read_text())
 with open(config.parent / "calls.txt", "a") as calls:
     calls.write(json.dumps(sys.argv[1:]) + "\\n")
 print(f"{step} {config}", flush=True)
-if step == "calibrate-basin" and "progress" in plan:
+if "--progress" in sys.argv and "progress" in plan:
     Path(sys.argv[sys.argv.index("--progress") + 1]).write_text(plan["progress"])
 if step in ("run", "calibrate-basin"):
     if plan.get("child"):

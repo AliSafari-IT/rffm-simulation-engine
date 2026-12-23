@@ -84,6 +84,7 @@ file to also send monthly rainfall, evaporation and measured flow, so that the c
 During a calibration it then also sends the monthly measured flow and that of the best run, for the calibration years
 only. The website cannot change this setting.
 
+During a model run the runner sends about every 10 seconds how far the model is and how long it still needs.
 During a calibration the runner sends the score of every run of the search, the best parameter values so far and the
 sensitivity, so that you can follow it on the website.
 
@@ -101,7 +102,8 @@ cmake --build ~/rffm-wetspa/build
 systemctl --user start rffm-runner
 ```
 
-Settings and token stay as they are.
+Settings and token stay as they are. When you change them, or link the computer again and save the new token, the runner
+uses the new ones within a few seconds, or after the run that is going on. It does not have to be started again.
 
 ### Start it with your computer
 

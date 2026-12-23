@@ -1,4 +1,4 @@
-"""The progress file of a calibration, and what of it goes to the API."""
+"""The progress file of a model run or a calibration, and what of it goes to the API."""
 
 import json
 import re
@@ -11,6 +11,7 @@ from .calibration import is_finite, whole
 MAX_PROGRESS_BYTES = 2_000_000
 MAX_SCORES_PER_MESSAGE = 1000
 STEPS = ("reference", "sensitivity", "calibration", "validation")
+RUN_STEPS = ("reading", "simulation", "writing")
 MONTHLY = ("months", "observed_m3s", "simulated_m3s")
 
 
@@ -24,10 +25,11 @@ class ProgressReport:
         # How many scores the API has. None: this API takes no scores.
         self.stored: int | None = 0
         self._details = True
+        self._any = True
 
     def news(self) -> dict:
         """The part of a heartbeat that is about the progress. Empty when there is none."""
-        data = _load(self.file)
+        data = _load(self.file) if self._any else None
         progress = data and basic_progress(data)
         if not progress:
             return {}
@@ -48,9 +50,15 @@ class ProgressReport:
         self.stored = stored if whole(0, 10_000_000)(stored) else None
 
     def leave_out_details(self) -> bool:
-        """From now on send only the step and the counts. False when that was so already."""
-        had_details, self._details = self._details, False
-        return had_details
+        """Send less from now on: first only the step and the counts, then no progress at all.
+
+        False when nothing was left to leave out.
+        """
+        if self._details:
+            self._details = False
+            return True
+        had_any, self._any = self._any, False
+        return had_any
 
 
 def read_progress(file: Path) -> dict | None:
@@ -72,15 +80,19 @@ def _load(file: Path) -> dict | None:
 def basic_progress(data: dict) -> dict | None:
     count = whole(0, 10_000_000)
     valid = (
-        data.get("step") in STEPS
+        data.get("step") in STEPS + RUN_STEPS
         and data.get("model") in ("semi", "distributed", None)
         and count(data.get("done"))
         and count(data.get("total"))
         and all(_number(data.get(key)) for key in ("objective_value", "am"))
+        and (data.get("seconds_left") is None or count(data["seconds_left"]))
     )
     if not valid:
         return None
-    return {k: data.get(k) for k in ("step", "model", "done", "total", "objective_value", "am")}
+    keys = ["step", "model", "done", "total", "objective_value", "am"]
+    if data["step"] in RUN_STEPS:
+        keys = ["step", "model", "done", "total", "seconds_left"]
+    return {key: data.get(key) for key in keys}
 
 
 def _details(data: dict, monthly: bool) -> dict:

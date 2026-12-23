@@ -20,6 +20,7 @@ from .calibration import (
     option_arguments,
     suffix_arguments,
 )
+from .failure import ENV_FILE, JobFailed, model_failure
 from .privacy import PathRemover
 from .process import LOG_LINES, run_program
 from .progress import ProgressReport
@@ -34,10 +35,6 @@ MAX_WAIT_SECONDS = 300
 MAX_RESULTS_BYTES = 50 * 1024 * 1024
 
 logger = logging.getLogger("rffm-runner")
-
-
-class JobFailed(Exception):
-    """The job cannot be carried out. The text is sent to the API, so it names no folders."""
 
 
 class Runner:
@@ -126,7 +123,10 @@ class Runner:
                 "This runner only knows the job types run_package, calibrate_basin and inspection."
             )
         results = temporary / "results.json"
-        progress = ProgressReport(temporary / "progress.json", self._settings.share_monthly_values)
+        failure = temporary / "failure.json"
+        progress = ProgressReport(
+            temporary / "progress.json", self._settings.share_monthly_values, clean
+        )
         config = find_config(self._settings.workspace, job.config_path)
         stop_file: Path | None = None  # set once this model can end its search early
 
@@ -159,11 +159,17 @@ class Runner:
         def model(step: str, *arguments: str, every: float = HEARTBEAT_SECONDS) -> None:
             command = [self._settings.model_command, step, *arguments]
             try:
-                code = run_program(command, config.parent, log, heartbeat, every)
+                code = run_program(
+                    command, config.parent, log, heartbeat, every, {ENV_FILE: str(failure)}
+                )
             except OSError as error:
-                raise JobFailed(f"The model program did not start: {error.strerror}.") from None
+                raise not_started(error) from None
             if code != 0:
-                raise JobFailed(f"rffm-wetspa {step} stopped with exit code {code}.")
+                try:
+                    heartbeat()  # so that the page shows how far it really came
+                except ApiRefused as problem:
+                    logger.warning("Job %s: last progress not sent. %s", job.id, problem)
+                raise model_failure(step, code, failure, list(log))
 
         heartbeat()  # hears at once about a run that was cancelled in the meantime
         observed = ["--include-observed"] if self._settings.include_observed else []
@@ -243,9 +249,12 @@ class Runner:
                 timeout=HELP_SECONDS,
             )
         except OSError as error:
-            raise JobFailed(f"The model program did not start: {error.strerror}.") from None
+            raise not_started(error) from None
         except subprocess.TimeoutExpired:
-            raise JobFailed("The model program does not answer.") from None
+            raise JobFailed(
+                "The model program does not answer.",
+                "Restart the computer or install the model again, then start again.",
+            ) from None
         return answer.returncode == 0 and option.encode() in answer.stdout
 
     def _deliver(self, send: Callable[[], None]) -> None:
@@ -260,10 +269,21 @@ class Runner:
                 wait = min(wait * 2, MAX_WAIT_SECONDS)
 
 
+def not_started(error: OSError) -> JobFailed:
+    return JobFailed(
+        f"The model program did not start: {error.strerror}.",
+        "Look if model_command in the settings of the runner is right, and if the model is "
+        "installed. Then start again.",
+    )
+
+
 def read_results(file: Path) -> bytes:
     try:
         if file.stat().st_size > MAX_RESULTS_BYTES:
-            raise JobFailed("The results file is over 50 MB.")
+            raise JobFailed(
+                "The results file is over 50 MB.",
+                "Use a shorter record. Long hourly records make the largest files.",
+            )
         return file.read_bytes()
     except OSError:
         raise JobFailed("The model wrote no results file.") from None
@@ -315,9 +335,16 @@ def find_config(workspace: Path, config_path: str) -> Path:
         inside = config.is_relative_to(workspace.resolve())
         is_file = config.is_file()
     except (OSError, ValueError, RuntimeError):
-        raise JobFailed("The configuration was not found in the workspace folder.") from None
+        raise JobFailed(
+            "The configuration was not found in the workspace folder.",
+            "Choose the basin from the list, or look if its folder was moved or renamed.",
+        ) from None
     if not inside:
-        raise JobFailed("The configuration is outside the workspace folder.")
+        raise JobFailed(
+            "The configuration is outside the workspace folder.",
+            "Put the real folder of the basin in the workspace. A link to another place is not "
+            "followed.",
+        )
     if not is_file:
         raise JobFailed("The configuration is not a file.")
     return config

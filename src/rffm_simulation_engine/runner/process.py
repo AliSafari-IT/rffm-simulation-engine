@@ -5,7 +5,7 @@ import signal
 import subprocess
 import threading
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 LOG_LINES = 50
@@ -19,8 +19,9 @@ def run_program(
     log: deque[str],
     on_wait: Callable[[], None],
     wait_seconds: float,
+    environment: Mapping[str, str] | None = None,
 ) -> int:
-    """Run the program and return its exit code.
+    """Run the program and return its exit code. ``environment`` adds to the runner's own.
 
     ``on_wait`` is called every ``wait_seconds``. When it raises, or the runner itself is
     stopped, the program and all processes it started are stopped too.
@@ -30,6 +31,7 @@ def run_program(
     process = subprocess.Popen(
         list(arguments),
         cwd=folder,
+        env=os.environ | (environment or {}),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,

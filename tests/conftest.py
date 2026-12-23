@@ -44,8 +44,13 @@ if step in ("run", "calibrate-basin"):
         while not stop.exists():
             time.sleep(0.05)
     time.sleep(plan.get("seconds", 0))
+    if plan.get("killed"):
+        os.kill(os.getpid(), 9)
+    if "failure" in plan:
+        Path(os.environ["RFFM_FAILURE_FILE"]).write_text(plan["failure"])
+        sys.exit(1)
     if plan.get("fail"):
-        print("wetspa: error: bad soil class in /srv/private/soil.asc", file=sys.stderr)
+        print("rffm-wetspa: error: bad soil class in /srv/private/soil.asc", file=sys.stderr)
         sys.exit(2)
 elif step == "inspect":
     monthly = {"flow_m3s": [1.25]} if "--monthly" in sys.argv or plan.get("leaks") else None

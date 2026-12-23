@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -12,14 +13,20 @@ MAX_PROGRESS_BYTES = 2_000_000
 MAX_SCORES_PER_MESSAGE = 1000
 STEPS = ("reference", "sensitivity", "calibration", "validation")
 RUN_STEPS = ("reading", "simulation", "writing")
+# What the API takes.
+MAX_WARNINGS = 20
+MAX_WARNING_LENGTH = 2000
 MONTHLY = ("months", "observed_m3s", "simulated_m3s")
 
 
 class ProgressReport:
     """Knows what the API has already, so that each message holds only what is new."""
 
-    def __init__(self, file: Path, monthly: bool) -> None:
+    def __init__(
+        self, file: Path, monthly: bool, clean: Callable[[str], str] = lambda text: text
+    ) -> None:
         self.file = file
+        self._clean = clean  # takes folder names out of texts
         self._monthly = monthly
         self._sent: dict[str, Any] = {}
         # How many scores the API has. None: this API takes no scores.
@@ -35,7 +42,7 @@ class ProgressReport:
             return {}
         if not self._details:
             return {"progress": progress}
-        details = _details(data, self._monthly)
+        details = _details(data, self._monthly, self._clean)
         new = {k: v for k, v in details.items() if self._sent.get(k) != v}
         message: dict = {"progress": progress | new}
         if self.stored is not None:
@@ -95,7 +102,7 @@ def basic_progress(data: dict) -> dict | None:
     return {key: data.get(key) for key in keys}
 
 
-def _details(data: dict, monthly: bool) -> dict:
+def _details(data: dict, monthly: bool, clean: Callable[[str], str]) -> dict:
     """What the page draws. Only what has the expected form, and nothing else from the file."""
     details: dict = {}
     if whole(0, 10_000_000)(data.get("scores_from")):
@@ -108,6 +115,9 @@ def _details(data: dict, monthly: bool) -> dict:
         isinstance(p, dict) and _name(p.get("name")) and _number(p.get("am")) for p in sensitivity
     ):
         details["sensitivity"] = [{"name": p["name"], "am": p.get("am")} for p in sensitivity]
+    warnings = data.get("warnings")
+    if isinstance(warnings, list) and warnings and all(isinstance(w, str) for w in warnings):
+        details["warnings"] = [clean(w)[:MAX_WARNING_LENGTH] for w in warnings[:MAX_WARNINGS]]
     # The owner of the computer decides, whatever the model wrote.
     flows = data.get("monthly")
     if monthly and isinstance(flows, dict) and all(isinstance(flows.get(k), list) for k in MONTHLY):

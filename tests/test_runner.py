@@ -75,7 +75,7 @@ def test_a_path_outside_the_workspace_is_refused(
     api.add_job(path)
     run_one(settings)
     [failure] = api.of("failure")
-    assert failure["error"] == "The configuration is outside the workspace folder."
+    assert failure["error"].startswith("The configuration is outside the workspace folder.")
     assert not (workspace.parent / "calls.txt").exists()
 
 
@@ -115,12 +115,69 @@ def test_a_failing_model_sends_its_log_without_local_paths(
     api.add_job("basin/config.json")
     run_one(settings)
     [failure] = api.of("failure")
-    assert failure["error"] == "rffm-wetspa run stopped with exit code 2."
+    what, todo = failure["error"].split("\n\n")
+    assert what == "The model stopped during the model run: bad soil class in soil.asc"
+    assert "technical log" in todo
     assert failure["log"] == [
         "run basin/config.json",
-        "wetspa: error: bad soil class in soil.asc",
+        "rffm-wetspa: error: bad soil class in soil.asc",
     ]
     assert api.of("results") == []
+
+
+@pytest.mark.parametrize(
+    ("job_type", "plan", "what", "todo"),
+    [
+        (
+            "calibrate_basin",
+            {"failure": '{"what": "The disk is full (/srv/private/P.txt).", "todo": "Make room."}'},
+            "The disk is full (P.txt).",
+            "Make room.",
+        ),
+        ("run_package", {"killed": True}, "The computer stopped the model run.", "Close other"),
+        (
+            "calibrate_basin",
+            {"failure": "half a fi"},
+            "The program stopped during the calibration, and did not say why (exit code 1).",
+            "people who maintain RFFM",
+        ),
+        ("run_package", {"failure": '{"what": 5, "todo": ""}'}, "did not say why", "log"),
+    ],
+)
+def test_a_stopped_model_is_explained(
+    settings: Settings, api: FakeApi, workspace: Path, job_type, plan, what, todo
+) -> None:
+    write_config(workspace, **plan)
+    api.add_job("basin/config.json", job_type, {})
+    run_one(settings)
+    [failure] = api.of("failure")
+    first, second = failure["error"].split("\n\n")
+    assert what in first and todo in second
+
+
+def test_the_last_progress_is_sent_before_a_failure(
+    settings: Settings, api: FakeApi, workspace: Path
+) -> None:
+    progress = {"step": "sensitivity", "model": "semi", "done": 7, "total": 90}
+    write_config(workspace, fail=True, progress=json.dumps(progress))
+    api.add_job("basin/config.json", "calibrate_basin", {})
+    # Progress that the API does not take must not hide why the run failed.
+    api.answers["heartbeat"] = [(200, {"cancelled": False}), (400, {"detail": "no"})]
+    run_one(settings)
+    assert api.of("heartbeat")[-1]["progress"]["done"] == 7
+    assert "bad soil class" in api.of("failure")[0]["error"]
+
+
+def test_warnings_are_sent_without_local_paths(
+    settings: Settings, api: FakeApi, workspace: Path
+) -> None:
+    progress = {"step": "writing", "model": "semi", "done": 100, "total": 100}
+    progress["warnings"] = [f"g_max is 5 in {workspace}/basin/config.json"]
+    write_config(workspace, progress=json.dumps(progress))
+    api.add_job("basin/config.json")
+    run_one(settings)
+    sent = [beat["progress"] for beat in api.of("heartbeat") if "progress" in beat]
+    assert sent[0]["warnings"] == ["g_max is 5 in basin/config.json"]
 
 
 def test_no_results_file_fails_the_job(settings: Settings, api: FakeApi, workspace: Path) -> None:

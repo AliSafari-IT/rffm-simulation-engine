@@ -88,6 +88,15 @@ During a model run the runner sends about every 10 seconds how far the model is 
 During a calibration the runner sends the score of every run of the search, the best parameter values so far and the
 sensitivity, so that you can follow it on the website.
 
+### When a run fails
+
+The runner sends why the model stopped and what you can do, in plain words, and the last 50 lines of the log. The model
+writes the reason to the file that `RFFM_FAILURE_FILE` names (see `docs/io-spec.md` of rffm-wetspa). When there is no
+such file, for example because the memory was full, the runner tells what it knows itself. Folder names are removed.
+
+Alerts of the model about parameters outside their usual range and about impossible flow go with the progress, as
+`warnings`. They do not stop the run.
+
 ### The list of basins
 
 So that you can choose a basin on the website instead of typing its path, the runner looks for settings files in the

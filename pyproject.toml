@@ -12,9 +12,12 @@ dependencies = []
 
 [project.scripts]
 rffm-runner = "rffm_simulation_engine.runner.cli:main"
+rffm-flood = "rffm_simulation_engine.flood.cli:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.6"]
+# Reads the results of SFINCS in tests/test_real_flood.py.
+sfincs = ["netCDF4>=1.6"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/rffm_simulation_engine"]

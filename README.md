@@ -155,6 +155,45 @@ It runs while you are signed in to the computer. `loginctl enable-linger` keeps 
 - When the connection drops, or the computer sleeps, the run continues afterwards. It stops only when
   another of your computers took the job in the meantime (possible after 2 minutes), or when the job was lost three times.
 
+## From WetSpa to a flood model
+
+`rffm-flood` hands the river flow of a finished WetSpa run to a flood model. The first one is
+[SFINCS](https://sfincs.readthedocs.io) of Deltares. The command changes the input of a SFINCS model that you already
+have. It does not make that model and does not run it.
+
+1. In the settings of the WetSpa basin, put a gauge on every river that enters the flood model, and run WetSpa.
+2. Make the inflow file. WetSpa grids do not name their coordinate system, so give it:
+
+   ```bash
+   rffm-flood inflow path/to/output --crs EPSG:32615 --gauge upstream --gauge side_stream -o inflow.json
+   ```
+
+3. Add it to the folder of the SFINCS model, which holds `sfincs.inp`:
+
+   ```bash
+   rffm-flood sfincs inflow.json path/to/model
+   ```
+
+   This writes `wetspa.src` and `wetspa.dis`, names them in `sfincs.inp`, and prints the volume of water per point.
+
+What to know:
+
+- A gauge measures all water from upstream. Two gauges on the same river would count water twice, so that is refused.
+- Water that enters the river between the gauges is not included, because WetSpa does not report it. Put gauges on the
+  side streams to keep that part small.
+- A point lies in the middle of the WetSpa cell where the gauge is. With a finer SFINCS grid that can be beside the
+  river. Then correct `x` and `y` in the inflow file.
+- WetSpa gives the mean flow of each time step, and it is held during that step. Daily steps flatten a flood peak, so
+  use hourly steps for floods.
+- Both models must use the same clock. WetSpa tables do not name a time zone.
+- The command stops when a point is outside the active cells, when the coordinate systems differ, or when the inflow
+  does not cover `tstart` to `tstop`. SFINCS itself would continue in these cases.
+- Only SFINCS models with a regular grid are supported, not those with a quadtree grid.
+
+The inflow file is JSON and belongs to no flood model: `format` (`rffm-inflow`), `schema` (1), `title`, `model`, `crs`,
+`start` (start of the first step), `dt_hours` and `points`, each with `name`, `x`, `y`, `area_km2` and `q_m3s`, the mean
+flow of every step. It holds simulated flow only, and no folder names.
+
 ## Getting started
 
 ```bash
@@ -164,7 +203,8 @@ ruff check . && pytest
 ```
 
 The tests use a stand-in for the model and the API. To also run the synthetic catchment, install `rffm-wetspa` and set
-`RFFM_WETSPA_BIN`. To send that run through a real API, see the top of `tests/test_real_model.py`.
+`RFFM_WETSPA_BIN`. To send that run through a real API, see the top of `tests/test_real_model.py`. To run WetSpa and
+SFINCS after each other, see the top of `tests/test_real_flood.py`.
 
 Solver binaries are installed separately and are never committed.
 

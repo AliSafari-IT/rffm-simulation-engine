@@ -194,6 +194,8 @@ The inflow file is JSON and belongs to no flood model: `format` (`rffm-inflow`),
 `start` (start of the first step), `dt_hours` and `points`, each with `name`, `x`, `y`, `area_km2` and `q_m3s`, the mean
 flow of every step. It holds simulated flow only, and no folder names.
 
+`pilots/illinois-watts` uses this on a real river, with measured flow and a SFINCS model made from public data.
+
 ## Getting started
 
 ```bash

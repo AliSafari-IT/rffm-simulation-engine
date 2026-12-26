@@ -1,0 +1,268 @@
+"""Build, run and judge a SFINCS model of the Illinois River, Siloam Springs to Watts.
+
+    python pilot.py data runs/base
+    python pilot.py data runs/deeper --bed-depth 1.5
+
+The measured flow at Siloam Springs goes in through rffm-flood, as the flow of WetSpa would. The
+levels at Lake Frances and Watts are only used to judge the result, never as input.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+from fetch import CELL, EPSG, SOUTH, WEST
+from netCDF4 import Dataset, chartostring
+from scipy import ndimage, sparse
+from scipy.sparse.csgraph import dijkstra
+
+from rffm_simulation_engine.flood.inflow import Inflow, Point
+from rffm_simulation_engine.flood.sfincs import write
+
+IMAGE = os.environ.get(
+    "RFFM_SFINCS_IMAGE",
+    "deltares/sfincs-cpu@sha256:ad4f57175b317ec51b8fe6bc3af5079f958c206ffe1308fbce5bc7e8abc479f3",
+)
+FOOT = 0.3048
+START, STOP = datetime(2022, 5, 4), datetime(2022, 5, 7, 12)  # UTC
+PEAK_FROM = datetime(2022, 5, 5)
+
+# Place, and height of the zero of the gauge in feet above NAVD88 (USGS)
+GAUGES = {
+    "siloam": (361989, 3997084, 913.14),
+    "frances": (359540, 3999562, 0.20),
+    "watts": (358532, 3999521, 894.01),
+}
+INFLOW = (362560, 3996530)  # in the river, 0.8 km upstream of the gauge at Siloam Springs
+UPSTREAM_EDGE = 362950
+SECTION = [(358532, 3998850), (358532, 4000150)]  # across the valley at Watts
+REACH = 100  # m, the river lies within this distance of its middle
+HIGHEST = 292  # m, higher ground is left out
+# Mouths of the side streams, with their share of the flow at Siloam Springs by area
+SIDE_STREAMS = [(359240, 3997180, 0.05), (361050, 3996420, 0.02), (358750, 3999900, 0.04)]
+TREES = 10  # class of ESA WorldCover
+
+
+def river(ground: np.ndarray) -> np.ndarray:
+    """The river in the elevation map, in one piece from the upstream to the downstream edge.
+
+    Pools were made flat in the map, but shallow, faster stretches were not. So this follows the
+    lowest way down the valley, and takes the low ground beside it.
+    """
+    n = 4  # the way is looked for in blocks of 8 m
+    rows, columns = ground.shape[0] // n, ground.shape[1] // n
+    blocks = ground[: rows * n, : columns * n].reshape(rows, n, columns, n).min(axis=(1, 3))
+    cost = 1 + ((blocks - ndimage.minimum_filter(blocks, 25)) / 0.3) ** 2
+    number = np.arange(rows * columns).reshape(rows, columns)
+    pairs = [
+        (number[:, :-1], number[:, 1:], 1),
+        (number[:-1], number[1:], 1),
+        (number[:-1, :-1], number[1:, 1:], 2**0.5),
+        (number[:-1, 1:], number[1:, :-1], 2**0.5),
+    ]
+    one, two, length = (
+        np.concatenate([np.broadcast_to(pair[k], pair[0].shape).ravel() for pair in pairs])
+        for k in range(3)
+    )
+    weight = (cost.ravel()[one] + cost.ravel()[two]) / 2 * length
+    graph = sparse.csr_matrix((weight, (one, two)), (rows * columns,) * 2)
+    start = number[
+        rows - 1 - int((INFLOW[1] - SOUTH) // (n * CELL)), int((INFLOW[0] - WEST) // (n * CELL))
+    ]
+    _, before = dijkstra(graph, directed=False, indices=start, return_predecessors=True)
+    cell, way = number[blocks[:, 0].argmin(), 0], []
+    while cell >= 0:
+        way.append(cell)
+        cell = before[cell]
+    row, column = np.unravel_index(way[::-1], blocks.shape)
+    level = np.full(blocks.shape, np.nan)
+    level[row, column] = np.minimum.accumulate(blocks[row, column])  # water runs down
+
+    distance, (near_row, near_column) = ndimage.distance_transform_edt(
+        np.isnan(level), return_indices=True
+    )
+    surface = level[near_row, near_column].repeat(n, 0).repeat(n, 1)
+    beside = (distance * n * CELL < REACH).repeat(n, 0).repeat(n, 1)
+    found = np.zeros(ground.shape, bool)
+    inside = found[: rows * n, : columns * n]
+    inside[:] = beside & (ground[: rows * n, : columns * n] < surface + 0.4)
+    return ndimage.binary_closing(found, iterations=2)
+
+
+def coarser(values: np.ndarray, size: int) -> np.ndarray:
+    """Mean over the model cells, with the southern row first as in SFINCS."""
+    n = size // CELL
+    rows, columns = values.shape[0] // n, values.shape[1] // n
+    blocks = values[: rows * n, : columns * n].reshape(rows, n, columns, n)
+    return blocks.mean(axis=(1, 3))[::-1]
+
+
+def measured(data: Path, gauge: str, kind: str) -> tuple[np.ndarray, np.ndarray]:
+    """Seconds since START, and flow in m3/s or level in m above NAVD88."""
+    rows = json.loads((data / "gauges.json").read_text())[gauge][kind]
+    zero = START.replace(tzinfo=UTC)
+    seconds = [(datetime.fromisoformat(time) - zero).total_seconds() for time, _ in rows]
+    values = np.array([value for _, value in rows])
+    if kind == "flow_ft3s":
+        return np.array(seconds), values * FOOT**3
+    return np.array(seconds), (values + GAUGES[gauge][2]) * FOOT
+
+
+def make_inflow(data: Path, cells: list[tuple[float, float]], side_streams: bool) -> Inflow:
+    """Hourly means of the measured flow, shared by the cells across the river."""
+    time, flow = measured(data, "siloam", "flow_ft3s")
+    hours = int((STOP - START) / timedelta(hours=1))
+    fine = np.arange(0, hours * 3600, 60) + 30
+    hourly = np.interp(fine, time, flow).reshape(hours, 60).mean(axis=1)
+    shares = [(f"river_{n}", x, y, 1 / len(cells)) for n, (x, y) in enumerate(cells)]
+    if side_streams:
+        shares += [(f"side_{n}", x, y, part) for n, (x, y, part) in enumerate(SIDE_STREAMS)]
+    points = [
+        Point(name, x, y, 0.0, [float(value * part) for value in hourly])
+        for name, x, y, part in shares
+    ]
+    return Inflow("Illinois River, May 2022", "USGS 07195430", f"EPSG:{EPSG}", START, 1, points)
+
+
+def build(data: Path, folder: Path, options: argparse.Namespace) -> None:
+    ground, cover = np.load(data / "ground.npy"), np.load(data / "cover.npy")
+    size = options.cell
+    water = river(ground)
+    level = coarser(ground, size)  # where there is water, this is its surface
+    bed = coarser(ground - options.bed_depth * water, size)
+    wet = coarser(water.astype("f4"), size) >= 0.5
+    trees = coarser((cover == TREES).astype("f4"), size)
+    rough = options.open_land + trees * (options.trees - options.open_land)
+    rough[wet] = options.channel
+
+    rows, columns = bed.shape
+    x = WEST + (np.arange(columns) + 0.5) * size
+    y = SOUTH + (np.arange(rows) + 0.5) * size
+    active = (bed < HIGHEST) & (x < UPSTREAM_EDGE)
+    parts, _ = ndimage.label(active)
+    column, row = (int((INFLOW[0] - WEST) // size), int((INFLOW[1] - SOUTH) // size))
+    active = parts == parts[row, column]
+    mask = active.astype("u1")
+    # Downstream edge, 5 km after Watts: the level inside, lowered by the slope of the valley
+    mask[active[:, 0] & (bed[:, 0] < 285), 0] = 5
+
+    inside = int(400 // size)
+    ends = [int(np.where(wet[:, c], level[:, c], np.inf).argmin()) for c in (0, inside)]
+    places = [(x[c], y[r]) for c, r in zip((0, inside), ends, strict=True)]
+    distance = float(np.hypot(*np.subtract(*places)))
+    numbers = (*places[0], *places[1], options.slope, distance)
+
+    order = np.flatnonzero(mask.ravel(order="F"))
+    folder.mkdir(parents=True)
+    np.concatenate([[len(order)], order + 1]).astype("<i4").tofile(folder / "sfincs.ind")
+    for name, values, kind in (("dep", bed, "<f4"), ("msk", mask, "u1"), ("man", rough, "<f4")):
+        values.ravel(order="F")[order].astype(kind).tofile(folder / f"sfincs.{name}")
+    (folder / "sfincs.bdr").write_text(" ".join(f"{value:.5f}" for value in numbers) + "\n")
+    # A gauge house stands on the bank, so its level is read in the nearest cell of the river.
+    at = np.argwhere(wet)
+    lines = []
+    for name, (px, py, _) in GAUGES.items():
+        r, c = at[np.hypot(x[at[:, 1]] - px, y[at[:, 0]] - py).argmin()]
+        lines.append(f'{x[c]} {y[r]} "{name}"\n')
+    (folder / "sfincs.obs").write_text("".join(lines))
+    lines = [f"{px} {py}\n" for px, py in SECTION]
+    (folder / "sfincs.crs").write_text("watts\n2 2\n" + "".join(lines))
+    settings = {
+        "mmax": columns,
+        "nmax": rows,
+        "dx": size,
+        "dy": size,
+        "x0": WEST,
+        "y0": SOUTH,
+        "epsg": EPSG,
+        "tref": f"{START:%Y%m%d %H%M%S}",
+        "tstart": f"{START:%Y%m%d %H%M%S}",
+        "tstop": f"{STOP:%Y%m%d %H%M%S}",
+        "inputformat": "bin",
+        "indexfile": "sfincs.ind",
+        "mskfile": "sfincs.msk",
+        "depfile": "sfincs.dep",
+        "manningfile": "sfincs.man",
+        "bdrfile": "sfincs.bdr",
+        "obsfile": "sfincs.obs",
+        "crsfile": "sfincs.crs",
+        "zsini": 0,
+        "dtmapout": 21600,
+        "dtmaxout": 999999,
+        "dthisout": 900,
+    }
+    text = "".join(f"{key} = {value}\n" for key, value in settings.items())
+    (folder / "sfincs.inp").write_text(text)
+
+    near = np.argwhere(wet & (np.hypot(x - INFLOW[0], y[:, None] - INFLOW[1]) < 60))
+    cells = [(float(x[c]), float(y[r])) for r, c in near]
+    written = write(make_inflow(data, cells, options.side_streams), folder)
+    print(
+        f"{len(order)} cells of {size} m, inflow over {len(cells)} cells, "
+        f"{sum(written.volumes_m3.values()) / 1e6:.1f} million m3"
+    )
+
+
+def run(folder: Path, threads: int) -> None:
+    command = ["docker", "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}"]
+    command += ["-e", f"OMP_NUM_THREADS={threads}", "-v", f"{folder.resolve()}:/data", IMAGE]
+    with (folder / "run.log").open("w") as log:
+        subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, check=True)
+
+
+def judge(data: Path, folder: Path) -> dict:
+    with Dataset(folder / "sfincs_his.nc") as file:
+        seconds = np.asarray(file["time"][:], "f8")
+        names = [str(name).strip() for name in chartostring(file["station_name"][:])]
+        levels = np.ma.filled(file["point_zs"][:], np.nan)
+        flow = np.abs(np.ma.filled(file["crosssection_discharge"][:], np.nan)[:, 0])
+    late = seconds >= (PEAK_FROM - START).total_seconds()
+
+    def compare(simulated: np.ndarray, time: np.ndarray, values: np.ndarray) -> dict:
+        expected = np.interp(seconds, time, values)[late]
+        found = simulated[late]
+        return {
+            "peak_measured": round(float(expected.max()), 2),
+            "peak_simulated": round(float(found.max()), 2),
+            "peak_hours_late": float(
+                seconds[late][found.argmax()] - seconds[late][expected.argmax()]
+            )
+            / 3600,
+            "mean_error": round(float((found - expected).mean()), 2),
+            "rmse": round(float(np.sqrt(((found - expected) ** 2).mean())), 2),
+        }
+
+    scores = {
+        name: compare(levels[:, names.index(name)], *measured(data, name, "stage_ft"))
+        for name in GAUGES
+    }
+    scores["watts_flow"] = compare(flow, *measured(data, "watts", "flow_ft3s"))
+    (folder / "scores.json").write_text(json.dumps(scores, indent=1) + "\n")
+    return scores
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("data", type=Path, help="folder that fetch.py filled")
+    parser.add_argument("folder", type=Path, help="new folder for this run")
+    parser.add_argument("--cell", type=int, default=10, help="m, an even number")
+    parser.add_argument("--bed-depth", type=float, default=0.9, help="m below the mapped water")
+    parser.add_argument("--channel", type=float, default=0.035, help="Manning's n of the river")
+    parser.add_argument("--open-land", type=float, default=0.05, help="Manning's n")
+    parser.add_argument("--trees", type=float, default=0.16, help="Manning's n")
+    parser.add_argument("--slope", type=float, default=0.0008, help="at the downstream edge")
+    parser.add_argument("--side-streams", action="store_true", help="add 11 %% flow, by area")
+    parser.add_argument("--threads", type=int, default=os.cpu_count())
+    options = parser.parse_args()
+    build(options.data, options.folder, options)
+    run(options.folder, options.threads)
+    for name, score in judge(options.data, options.folder).items():
+        print(name, *(f"{key} {value}" for key, value in score.items()), sep="  ")
+
+
+if __name__ == "__main__":
+    main()

@@ -8,6 +8,7 @@ import os
 import sys
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -33,7 +34,11 @@ COVER = (
 )
 USGS = "https://api.waterdata.usgs.gov/ogcapi/v0/collections/continuous/items?"
 GAUGES = {"siloam": "07195430", "frances": "07195495", "watts": "07195500"}
-PERIOD = "2022-05-02T00:00:00Z/2022-05-09T00:00:00Z"
+# Start and end of the simulation in UTC. The first day fills the river and is not judged.
+FLOODS = {
+    "2022-05": (datetime(2022, 5, 4), datetime(2022, 5, 7, 12)),
+    "2025-04": (datetime(2025, 4, 4), datetime(2025, 4, 7, 12)),
+}
 
 
 def ground() -> np.ndarray:
@@ -79,13 +84,15 @@ def land_cover(shape: tuple[int, int]) -> np.ndarray:
     return result
 
 
-def record(site: str, parameter: str) -> list:
-    """Times in UTC, and values in the feet of USGS."""
+def record(site: str, parameter: str, flood: str) -> list:
+    """Times in UTC, and values in the feet of USGS, from 2 days before to 2 days after."""
+    start, stop = FLOODS[flood]
+    days = timedelta(days=2)
     query = {
         "f": "json",
         "monitoring_location_id": f"USGS-{site}",
         "parameter_code": parameter,
-        "time": PERIOD,
+        "time": f"{start - days:%Y-%m-%dT%H:%M:%SZ}/{stop + days:%Y-%m-%dT%H:%M:%SZ}",
         "limit": 10000,
     }
     with urllib.request.urlopen(USGS + urllib.parse.urlencode(query), timeout=60) as answer:
@@ -101,8 +108,14 @@ def main() -> None:
     np.save(folder / "ground.npy", elevation)
     np.save(folder / "cover.npy", land_cover(elevation.shape))
     records = {
-        name: {"flow_ft3s": record(site, "00060"), "stage_ft": record(site, "00065")}
-        for name, site in GAUGES.items()
+        flood: {
+            name: {
+                "flow_ft3s": record(site, "00060", flood),
+                "stage_ft": record(site, "00065", flood),
+            }
+            for name, site in GAUGES.items()
+        }
+        for flood in FLOODS
     }
     (folder / "gauges.json").write_text(json.dumps(records))
 

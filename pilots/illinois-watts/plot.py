@@ -14,9 +14,10 @@ matplotlib.use("Agg")
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import numpy as np
+from fetch import FLOODS
 from matplotlib.colors import LinearSegmentedColormap
 from netCDF4 import Dataset, chartostring
-from pilot import GAUGES, START, STOP, measured
+from pilot import GAUGES, measured
 
 INK, MUTED, GRID = "#191919", "#666666", "#e4e4e4"
 MEASURED, SIMULATED = "#191919", "#257de0"
@@ -29,7 +30,9 @@ def main() -> None:
     parser.add_argument("data", type=Path)
     parser.add_argument("folder", type=Path, help="folder of a finished run")
     parser.add_argument("picture", type=Path)
+    parser.add_argument("--flood", choices=FLOODS, default="2022-05")
     options = parser.parse_args()
+    start, stop = FLOODS[options.flood]
 
     with Dataset(options.folder / "sfincs_his.nc") as file:
         seconds = np.asarray(file["time"][:], "f8")
@@ -47,19 +50,19 @@ def main() -> None:
     for number, (axes, (gauge, place)) in enumerate(
         zip(top.subplots(1, 2), PLACES.items(), strict=True)
     ):
-        time, level = measured(options.data, gauge, "stage_ft")
-        shown = (time >= 0) & (time <= (STOP - START).total_seconds())
+        time, level = measured(options.data, options.flood, gauge, "stage_ft")
+        shown = (time >= 0) & (time <= (stop - start).total_seconds())
         lines = (
             (time[shown], level[shown], MEASURED, "Measured"),
             (seconds, levels[:, names.index(gauge)], SIMULATED, "Simulated"),
         )
         for when, values, color, label in lines:
-            dates = [START + timedelta(seconds=float(value)) for value in when]
+            dates = [start + timedelta(seconds=float(value)) for value in when]
             axes.plot(dates, values, color=color, lw=2, label=label)
         axes.set_title(place, loc="left", fontsize=10)
-        axes.set_xlim(START + timedelta(hours=12), STOP)
+        axes.set_xlim(start + timedelta(hours=12), stop)
         axes.xaxis.set_major_locator(mdates.DayLocator())
-        axes.xaxis.set_major_formatter(mdates.DateFormatter("%-d May"))
+        axes.xaxis.set_major_formatter(mdates.DateFormatter("%-d %b"))
         axes.grid(axis="y", color=GRID, lw=0.8)
         axes.tick_params(colors=MUTED, length=0)
         axes.spines[["top", "right", "left"]].set_visible(False)

@@ -2,6 +2,7 @@
 
     python pilot.py data runs/base
     python pilot.py data runs/deeper --bed-depth 1.5
+    python pilot.py data runs/2025 --flood 2025-04
 
 The measured flow at Siloam Springs goes in through rffm-flood, as the flow of WetSpa would. The
 levels at Lake Frances and Watts are only used to judge the result, never as input.
@@ -15,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
-from fetch import CELL, EPSG, SOUTH, WEST
+from fetch import CELL, EPSG, FLOODS, SOUTH, WEST
 from netCDF4 import Dataset, chartostring
 from scipy import ndimage, sparse
 from scipy.sparse.csgraph import dijkstra
@@ -28,8 +29,7 @@ IMAGE = os.environ.get(
     "deltares/sfincs-cpu@sha256:ad4f57175b317ec51b8fe6bc3af5079f958c206ffe1308fbce5bc7e8abc479f3",
 )
 FOOT = 0.3048
-START, STOP = datetime(2022, 5, 4), datetime(2022, 5, 7, 12)  # UTC
-PEAK_FROM = datetime(2022, 5, 5)
+NOT_JUDGED = 86400  # s, the river fills up first
 
 # Place, and height of the zero of the gauge in feet above NAVD88 (USGS)
 GAUGES = {
@@ -101,10 +101,10 @@ def coarser(values: np.ndarray, size: int) -> np.ndarray:
     return blocks.mean(axis=(1, 3))[::-1]
 
 
-def measured(data: Path, gauge: str, kind: str) -> tuple[np.ndarray, np.ndarray]:
-    """Seconds since START, and flow in m3/s or level in m above NAVD88."""
-    rows = json.loads((data / "gauges.json").read_text())[gauge][kind]
-    zero = START.replace(tzinfo=UTC)
+def measured(data: Path, flood: str, gauge: str, kind: str) -> tuple[np.ndarray, np.ndarray]:
+    """Seconds since the start of the simulation, and flow in m3/s or level in m above NAVD88."""
+    rows = json.loads((data / "gauges.json").read_text())[flood][gauge][kind]
+    zero = FLOODS[flood][0].replace(tzinfo=UTC)
     seconds = [(datetime.fromisoformat(time) - zero).total_seconds() for time, _ in rows]
     values = np.array([value for _, value in rows])
     if kind == "flow_ft3s":
@@ -112,10 +112,13 @@ def measured(data: Path, gauge: str, kind: str) -> tuple[np.ndarray, np.ndarray]
     return np.array(seconds), (values + GAUGES[gauge][2]) * FOOT
 
 
-def make_inflow(data: Path, cells: list[tuple[float, float]], side_streams: bool) -> Inflow:
+def make_inflow(
+    data: Path, flood: str, cells: list[tuple[float, float]], side_streams: bool
+) -> Inflow:
     """Hourly means of the measured flow, shared by the cells across the river."""
-    time, flow = measured(data, "siloam", "flow_ft3s")
-    hours = int((STOP - START) / timedelta(hours=1))
+    time, flow = measured(data, flood, "siloam", "flow_ft3s")
+    start, stop = FLOODS[flood]
+    hours = int((stop - start) / timedelta(hours=1))
     fine = np.arange(0, hours * 3600, 60) + 30
     hourly = np.interp(fine, time, flow).reshape(hours, 60).mean(axis=1)
     shares = [(f"river_{n}", x, y, 1 / len(cells)) for n, (x, y) in enumerate(cells)]
@@ -125,7 +128,8 @@ def make_inflow(data: Path, cells: list[tuple[float, float]], side_streams: bool
         Point(name, x, y, 0.0, [float(value * part) for value in hourly])
         for name, x, y, part in shares
     ]
-    return Inflow("Illinois River, May 2022", "USGS 07195430", f"EPSG:{EPSG}", START, 1, points)
+    title = f"Illinois River, {flood}"
+    return Inflow(title, "USGS 07195430", f"EPSG:{EPSG}", start, 1, points)
 
 
 def build(data: Path, folder: Path, options: argparse.Namespace) -> None:
@@ -171,6 +175,7 @@ def build(data: Path, folder: Path, options: argparse.Namespace) -> None:
     (folder / "sfincs.obs").write_text("".join(lines))
     lines = [f"{px} {py}\n" for px, py in SECTION]
     (folder / "sfincs.crs").write_text("watts\n2 2\n" + "".join(lines))
+    start, stop = FLOODS[options.flood]
     settings = {
         "mmax": columns,
         "nmax": rows,
@@ -179,9 +184,9 @@ def build(data: Path, folder: Path, options: argparse.Namespace) -> None:
         "x0": WEST,
         "y0": SOUTH,
         "epsg": EPSG,
-        "tref": f"{START:%Y%m%d %H%M%S}",
-        "tstart": f"{START:%Y%m%d %H%M%S}",
-        "tstop": f"{STOP:%Y%m%d %H%M%S}",
+        "tref": f"{start:%Y%m%d %H%M%S}",
+        "tstart": f"{start:%Y%m%d %H%M%S}",
+        "tstop": f"{stop:%Y%m%d %H%M%S}",
         "inputformat": "bin",
         "indexfile": "sfincs.ind",
         "mskfile": "sfincs.msk",
@@ -200,7 +205,7 @@ def build(data: Path, folder: Path, options: argparse.Namespace) -> None:
 
     near = np.argwhere(wet & (np.hypot(x - INFLOW[0], y[:, None] - INFLOW[1]) < 60))
     cells = [(float(x[c]), float(y[r])) for r, c in near]
-    written = write(make_inflow(data, cells, options.side_streams), folder)
+    written = write(make_inflow(data, options.flood, cells, options.side_streams), folder)
     print(
         f"{len(order)} cells of {size} m, inflow over {len(cells)} cells, "
         f"{sum(written.volumes_m3.values()) / 1e6:.1f} million m3"
@@ -214,13 +219,15 @@ def run(folder: Path, threads: int) -> None:
         subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, check=True)
 
 
-def judge(data: Path, folder: Path) -> dict:
+def judge(data: Path, folder: Path, flood: str) -> dict:
     with Dataset(folder / "sfincs_his.nc") as file:
         seconds = np.asarray(file["time"][:], "f8")
         names = [str(name).strip() for name in chartostring(file["station_name"][:])]
         levels = np.ma.filled(file["point_zs"][:], np.nan)
+        # While a cell is dry it has no level. Its bed counts then.
+        levels = np.where(np.isnan(levels), np.ma.filled(file["point_zb"][:], np.nan), levels)
         flow = np.abs(np.ma.filled(file["crosssection_discharge"][:], np.nan)[:, 0])
-    late = seconds >= (PEAK_FROM - START).total_seconds()
+    late = seconds >= NOT_JUDGED
 
     def compare(simulated: np.ndarray, time: np.ndarray, values: np.ndarray) -> dict:
         expected = np.interp(seconds, time, values)[late]
@@ -237,10 +244,10 @@ def judge(data: Path, folder: Path) -> dict:
         }
 
     scores = {
-        name: compare(levels[:, names.index(name)], *measured(data, name, "stage_ft"))
+        name: compare(levels[:, names.index(name)], *measured(data, flood, name, "stage_ft"))
         for name in GAUGES
     }
-    scores["watts_flow"] = compare(flow, *measured(data, "watts", "flow_ft3s"))
+    scores["watts_flow"] = compare(flow, *measured(data, flood, "watts", "flow_ft3s"))
     (folder / "scores.json").write_text(json.dumps(scores, indent=1) + "\n")
     return scores
 
@@ -249,6 +256,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("data", type=Path, help="folder that fetch.py filled")
     parser.add_argument("folder", type=Path, help="new folder for this run")
+    parser.add_argument("--flood", choices=FLOODS, default="2022-05")
     parser.add_argument("--cell", type=int, default=10, help="m, an even number")
     parser.add_argument("--bed-depth", type=float, default=0.9, help="m below the mapped water")
     parser.add_argument("--channel", type=float, default=0.035, help="Manning's n of the river")
@@ -260,7 +268,7 @@ def main() -> None:
     options = parser.parse_args()
     build(options.data, options.folder, options)
     run(options.folder, options.threads)
-    for name, score in judge(options.data, options.folder).items():
+    for name, score in judge(options.data, options.folder, options.flood).items():
         print(name, *(f"{key} {value}" for key, value in score.items()), sep="  ")
 
 

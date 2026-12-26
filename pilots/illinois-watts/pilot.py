@@ -16,7 +16,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
+import xarray as xr
 from fetch import CELL, EPSG, FLOODS, SOUTH, WEST
+from hydromt_sfincs import SfincsModel
 from netCDF4 import Dataset, chartostring
 from scipy import ndimage, sparse
 from scipy.sparse.csgraph import dijkstra
@@ -132,6 +134,36 @@ def make_inflow(
     return Inflow(title, "USGS 07195430", f"EPSG:{EPSG}", start, 1, points)
 
 
+def subgrid(folder: Path, bed: np.ndarray, rough: np.ndarray, options: argparse.Namespace) -> None:
+    """Let SFINCS know the ground and the roughness inside its cells, from the 2 m maps.
+
+    With only one height per cell, the edges of cells along a winding river hold the water back.
+    """
+
+    def layer(values: np.ndarray, name: str) -> xr.DataArray:
+        rows, columns = values.shape
+        x = WEST + (np.arange(columns) + 0.5) * CELL
+        y = SOUTH + (np.arange(rows)[::-1] + 0.5) * CELL
+        found = xr.DataArray(values.astype("f4"), {"y": y, "x": x}, ("y", "x"), name)
+        found.raster.set_crs(EPSG)
+        found.raster.set_nodata(np.nan)
+        return found
+
+    pixels = options.cell // CELL  # must become an even number
+    model = SfincsModel(root=str(folder), mode="r+")
+    model.read()
+    model.subgrid.create(
+        elevation_list=[{"elevation": layer(bed, "elevation")}],
+        roughness_list=[{"manning": layer(rough, "manning")}],
+        nr_subgrid_pixels=pixels if pixels % 2 == 0 else 2 * pixels,
+        nr_levels=20,
+        weight_option="mean",
+    )
+    model.subgrid.write(filename="sfincs.sbg.nc")
+    with (folder / "sfincs.inp").open("a") as file:
+        file.write("sbgfile = sfincs.sbg.nc\n")
+
+
 def build(data: Path, folder: Path, options: argparse.Namespace) -> None:
     ground, cover = np.load(data / "ground.npy"), np.load(data / "cover.npy")
     size = options.cell
@@ -203,6 +235,11 @@ def build(data: Path, folder: Path, options: argparse.Namespace) -> None:
     text = "".join(f"{key} = {value}\n" for key, value in settings.items())
     (folder / "sfincs.inp").write_text(text)
 
+    if not options.one_height:
+        fine = np.where(cover == TREES, options.trees, options.open_land)
+        fine[water] = options.channel
+        subgrid(folder, ground - options.bed_depth * water, fine, options)
+
     near = np.argwhere(wet & (np.hypot(x - INFLOW[0], y[:, None] - INFLOW[1]) < 60))
     cells = [(float(x[c]), float(y[r])) for r, c in near]
     written = write(make_inflow(data, options.flood, cells, options.side_streams), folder)
@@ -257,12 +294,13 @@ def main() -> None:
     parser.add_argument("data", type=Path, help="folder that fetch.py filled")
     parser.add_argument("folder", type=Path, help="new folder for this run")
     parser.add_argument("--flood", choices=FLOODS, default="2022-05")
-    parser.add_argument("--cell", type=int, default=10, help="m, an even number")
+    parser.add_argument("--cell", type=int, default=20, help="m, an even number")
     parser.add_argument("--bed-depth", type=float, default=0.9, help="m below the mapped water")
     parser.add_argument("--channel", type=float, default=0.035, help="Manning's n of the river")
     parser.add_argument("--open-land", type=float, default=0.05, help="Manning's n")
     parser.add_argument("--trees", type=float, default=0.16, help="Manning's n")
     parser.add_argument("--slope", type=float, default=0.0008, help="at the downstream edge")
+    parser.add_argument("--one-height", action="store_true", help="no detail inside the cells")
     parser.add_argument("--side-streams", action="store_true", help="add 11 %% flow, by area")
     parser.add_argument("--threads", type=int, default=os.cpu_count())
     options = parser.parse_args()

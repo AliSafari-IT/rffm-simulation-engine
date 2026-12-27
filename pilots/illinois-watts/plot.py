@@ -14,7 +14,7 @@ matplotlib.use("Agg")
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import numpy as np
-from fetch import FLOODS
+from fetch import CELL, FLOODS, SOUTH, WEST
 from matplotlib.colors import LinearSegmentedColormap
 from netCDF4 import Dataset, chartostring
 from pilot import GAUGES, measured
@@ -39,9 +39,14 @@ def main() -> None:
         names = [str(name).strip() for name in chartostring(file["station_name"][:])]
         levels = np.ma.filled(file["point_zs"][:], np.nan)
     with Dataset(options.folder / "sfincs_map.nc") as file:
-        x, y = file["x"][:], file["y"][:]
-        depth = np.ma.filled(file["hmax"][:], np.nan)
-        depth = depth.reshape(-1, *x.shape)[-1]
+        top_level = np.ma.filled(file["zsmax"][-1], np.nan)
+    # The level of a cell above the 2 m map shows what is dry inside the cell
+    ground = np.load(options.data / "ground.npy")[::-1]
+    rows, columns = ground.shape
+    size = columns // top_level.shape[1]
+    depth = top_level.repeat(size, 0).repeat(size, 1) - ground
+    x = WEST + CELL * np.arange(columns + 1)
+    y = SOUTH + CELL * np.arange(rows + 1)
 
     plt.rcParams.update({"font.size": 10, "text.color": INK, "axes.labelcolor": MUTED})
     figure = plt.figure(figsize=(11, 9.5), layout="constrained")
@@ -71,7 +76,8 @@ def main() -> None:
             axes.legend(frameon=False, loc="upper right")
 
     axes = bottom.subplots()
-    axes.set_title("Largest simulated depth, m", loc="left", fontsize=11)
+    title = "Largest simulated depth above the ground, or above the usual water in the river, m"
+    axes.set_title(title, loc="left", fontsize=11)
     wet = np.where(depth > 0.1, depth, np.nan)
     picture = axes.pcolormesh(x, y, wet, cmap=DEPTH, vmin=0, vmax=10, rasterized=True)
     for gauge, (px, py, _) in GAUGES.items():

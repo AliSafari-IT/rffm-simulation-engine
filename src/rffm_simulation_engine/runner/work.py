@@ -21,6 +21,7 @@ from .calibration import (
     suffix_arguments,
 )
 from .failure import ENV_FILE, JobFailed, model_failure
+from .mapsteps import FEATURE, ProjectReport, failed_step, find_project, step_choices, step_result
 from .privacy import PathRemover
 from .process import LOG_LINES, run_program
 from .progress import ProgressReport
@@ -50,7 +51,13 @@ class Runner:
         self._sleep = sleep
         self._reload = reload
         self._problem = ""
-        self._basins = BasinReport(settings, api)
+        self._lists = self._reports()
+
+    def _reports(self) -> list[BasinReport]:
+        lists = [BasinReport(self._settings, self._api)]
+        if self._settings.maps_command:
+            lists.append(ProjectReport(self._settings, self._api))
+        return lists
 
     def run_forever(self) -> None:
         wait = POLL_SECONDS
@@ -58,7 +65,8 @@ class Runner:
         while True:
             if self._use_new_settings():
                 wait = POLL_SECONDS
-            self._basins.tell(now=worked)  # a calibration leaves new settings behind
+            for report in self._lists:
+                report.tell(now=worked)  # a calibration leaves new settings behind
             worked = False
             try:
                 worked = self.run_next()
@@ -88,13 +96,13 @@ class Runner:
             return False
         self._settings = settings
         self._api = Api(settings.api_url, settings.token)
-        self._basins = BasinReport(self._settings, self._api)
+        self._lists = self._reports()
         logger.info("The settings or the token changed. The new ones are used from now on.")
         return True
 
     def run_next(self) -> bool:
         """Carry out one job. Returns False when none is waiting."""
-        job = self._api.take_next()
+        job = self._api.take_next((FEATURE,) if self._settings.maps_command else ())
         if job is None:
             return False
         logger.info("Job %s: started (%s)", job.id, job.config_path)
@@ -118,16 +126,20 @@ class Runner:
     def _run_model(
         self, job: Job, temporary: Path, log: deque[str], clean: Callable[[str], str]
     ) -> bytes:
-        if job.type not in ("run_package", "calibrate_basin", "inspection"):
+        if job.type not in ("run_package", "calibrate_basin", "inspection", "map_step"):
             raise JobFailed(
-                "This runner only knows the job types run_package, calibrate_basin and inspection."
+                "This runner only knows the job types run_package, calibrate_basin, inspection "
+                "and map_step."
             )
         results = temporary / "results.json"
         failure = temporary / "failure.json"
         progress = ProgressReport(
             temporary / "progress.json", self._settings.share_monthly_values, clean
         )
-        config = find_config(self._settings.workspace, job.config_path)
+        if job.type == "map_step":
+            config = find_project(self._settings.workspace, job.config_path, job.options)
+        else:
+            config = find_config(self._settings.workspace, job.config_path)
         stop_file: Path | None = None  # set once this model can end its search early
 
         def report() -> None:
@@ -156,8 +168,10 @@ class Runner:
                 # The model keeps running, because the connection may be back before the end.
                 logger.warning("Job %s: heartbeat not sent. %s", job.id, problem)
 
-        def model(step: str, *arguments: str, every: float = HEARTBEAT_SECONDS) -> None:
-            command = [self._settings.model_command, step, *arguments]
+        def model(
+            step: str, *arguments: str, every: float = HEARTBEAT_SECONDS, program: str = ""
+        ) -> None:
+            command = [program or self._settings.model_command, step, *arguments]
             try:
                 code = run_program(
                     command, config.parent, log, heartbeat, every, {ENV_FILE: str(failure)}
@@ -172,6 +186,20 @@ class Runner:
                 raise model_failure(step, code, failure, list(log))
 
         heartbeat()  # hears at once about a run that was cancelled in the meantime
+        if job.type == "map_step":
+            step, choices, maps = step_choices(job.options)
+            chosen, reason = temporary / "choices.json", temporary / "step-failure.json"
+            chosen.write_text(json.dumps(choices), encoding="utf-8")
+            files = ["--choices", str(chosen), "-o", str(results), "--failure", str(reason)]
+            shown = [f"--map={name}" for name in maps]
+            try:
+                model("step", str(config), step, *files, *shown, program=self._maps_program())
+            except JobFailed:
+                if told := failed_step(reason):
+                    raise JobFailed(told) from None
+                raise
+            return step_result(read_results(results), clean)
+
         observed = ["--include-observed"] if self._settings.include_observed else []
         if job.type == "run_package":
             follow = ["--progress", str(progress.file)] if self._knows("run", "--progress") else []
@@ -231,6 +259,14 @@ class Runner:
         model("bundle-calibration", str(output), "-o", str(results), *observed)
         folder = output.relative_to(self._settings.workspace.resolve())
         return add_folder(read_results(results), folder)
+
+    def _maps_program(self) -> str:
+        if not self._settings.maps_command:
+            raise JobFailed(
+                "The program that prepares the maps is not installed on this computer.",
+                "Install rffm-data-pipeline as the README of the runner describes.",
+            )
+        return self._settings.maps_command
 
     def _check_model(self, step: str, option: str = "") -> None:
         """Stop when the installed model does not know this step, or this option of it."""

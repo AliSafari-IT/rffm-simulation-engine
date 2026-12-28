@@ -12,6 +12,7 @@ MAX_LENGTH = 1000
 STEPS = {
     "run": "the model run",
     "bundle": "packing the results",
+    "step": "the map step",
     "inspect": "the check of the input data",
     "calibrate-basin": "the calibration",
     "bundle-calibration": "packing the results of the calibration",

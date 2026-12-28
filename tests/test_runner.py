@@ -286,7 +286,7 @@ def test_waiting_grows_while_the_api_is_away_and_starts_again_after(settings: Se
     class FlakyApi:
         answers = [ApiUnavailable("away")] * 7 + [None, ApiUnavailable("away"), Done()]
 
-        def take_next(self) -> None:
+        def take_next(self, more: tuple = ()) -> None:
             answer = self.answers.pop(0)
             if answer:
                 raise answer

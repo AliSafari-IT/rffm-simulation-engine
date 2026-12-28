@@ -3,6 +3,7 @@
 import re
 import shutil
 import stat
+import sys
 import tomllib
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
@@ -10,6 +11,7 @@ from urllib.parse import urlsplit
 
 DEFAULT_PATH = Path("~/.config/rffm/runner.toml")
 MAX_WORKERS = 64
+MAPS_COMMAND = "rffm-maps"
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 
@@ -25,6 +27,9 @@ class Settings:
     api_url: str = "http://localhost:8000"
     # The model's command line program: a name on PATH, or a full path.
     model_command: str = "rffm-wetspa"
+    # The program that prepares the maps (rffm-data-pipeline). Empty: it is not installed, and
+    # this computer gets no map steps.
+    maps_command: str = ""
     # Off by default: the results then hold the scores but not the observed discharge itself.
     include_observed: bool = False
     # Off by default: an input check then sends no measured values. When on, it sends the monthly
@@ -72,11 +77,22 @@ def load_settings(path: Path) -> Settings:
     command = shutil.which(Path(settings.model_command).expanduser())
     if command is None:
         raise SettingsError(f'Cannot find the model program "{settings.model_command}".')
+    maps = settings.maps_command or _beside_this_program(MAPS_COMMAND)
+    maps_command = shutil.which(Path(maps).expanduser())
+    if maps_command is None and settings.maps_command:
+        raise SettingsError(f'Cannot find the map program "{settings.maps_command}".')
     return replace(
         settings,
+        maps_command=str(Path(maps_command).absolute()) if maps_command else "",
         api_url=settings.api_url.rstrip("/"),
         model_command=str(Path(command).absolute()),
     )
+
+
+def _beside_this_program(name: str) -> str:
+    """The program in the same Python environment, or else its name, to be found on PATH."""
+    path = Path(sys.executable).with_name(name)
+    return str(path) if path.exists() else name
 
 
 def _read_token(file: str | Path) -> str:

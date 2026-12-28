@@ -88,6 +88,29 @@ During a model run the runner sends about every 10 seconds how far the model is 
 During a calibration the runner sends the score of every run of the search, the best parameter values so far and the
 sensitivity, so that you can follow it on the website.
 
+### Preparing the maps step by step
+
+On the website you can prepare the maps of a basin one step at a time, from your own `.asc` files to
+a model that is ready to calibrate. The runner carries out each step with `rffm-maps` of
+[rffm-data-pipeline](https://github.com/AliSafari-IT/rffm-data-pipeline) (`docs/steps.md` there).
+Install it beside the runner:
+
+```bash
+git clone https://github.com/AliSafari-IT/rffm-data-pipeline ~/rffm-data-pipeline
+~/rffm/bin/pip install ~/rffm-data-pipeline
+```
+
+The heavy steps are in Fortran, and `gfortran` compiles them at the first step. Then start the runner
+again. Put your maps in a folder of the workspace, such as `my-basin/dem30.asc`, and choose that
+folder on the website.
+
+All maps are made and stay in that folder. What leaves the computer after a step is the status of
+the steps, the names of the data files in the project, and a preview of each map of that step: the
+map thinned to at most 480 cells a side. The list of map projects and of folders with maps is sent
+like the list of basins, and `share_basin_list = false` keeps it here too.
+
+A step waits while a calibration runs.
+
 ### When a run fails
 
 The runner sends why the model stopped and what you can do, in plain words, and the last 50 lines of the log. The model

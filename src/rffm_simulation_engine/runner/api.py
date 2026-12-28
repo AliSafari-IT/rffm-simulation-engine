@@ -51,8 +51,9 @@ class Api:
         self._port = parts.port or (443 if https else 80)
         self._headers = {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}
 
-    def take_next(self) -> Job | None:
-        about = {"version": __version__, "features": FEATURES}
+    def take_next(self, more: tuple[str, ...] = ()) -> Job | None:
+        """``more`` names what this computer can do besides ``FEATURES``."""
+        about = {"version": __version__, "features": (*FEATURES, *more)}
         data = self._send("POST", "/api/runner/jobs/next", about)
         if data is None:
             return None
@@ -81,6 +82,12 @@ class Api:
 
     def remove_basins(self) -> None:
         self._send("DELETE", "/api/runner/basins", b"")
+
+    def send_projects(self, projects: dict) -> None:
+        self._send("PUT", "/api/runner/projects", projects)
+
+    def remove_projects(self) -> None:
+        self._send("DELETE", "/api/runner/projects", b"")
 
     @staticmethod
     def _attempt(job: Job, message: str) -> str:

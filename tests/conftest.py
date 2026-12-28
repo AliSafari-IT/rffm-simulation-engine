@@ -65,6 +65,30 @@ elif not plan.get("no_results"):
 """
 
 
+# Stands in for rffm-maps.
+FAKE_MAPS = """#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+if sys.argv[1] == "list-projects":
+    print(Path(__file__).with_name("projects.json").read_text())
+    sys.exit(0)
+project, step = Path(sys.argv[2]), sys.argv[3]
+value = lambda name: Path(sys.argv[sys.argv.index(name) + 1])
+choices = json.loads(value("--choices").read_text())
+(project.parent / "step.json").write_text(json.dumps([sys.argv[1:4], choices, sys.argv[10:]]))
+print("working", flush=True)
+if step == "fill":
+    value("--failure").write_text(json.dumps({"error": f"no file {project.parent}/dem.asc"}))
+    sys.exit(1)
+if step == "slope":
+    sys.exit(3)
+note = f"written to {project}"
+preview = {"name": "flowdir", "data": "/ab/cd/ef"}
+result = {"format": "rffm-map-step", "schema": 1, "note": note, "previews": [preview]}
+value("-o").write_text(json.dumps(result))
+"""
+
+
 class FakeApi:
     """Answers like rffm-backend-api, and can be told to misbehave."""
 
@@ -141,6 +165,14 @@ def api() -> Iterator[FakeApi]:
 def model(tmp_path: Path) -> Path:
     path = tmp_path / "fake-wetspa"
     path.write_text(FAKE_MODEL)
+    path.chmod(0o755)
+    return path
+
+
+@pytest.fixture
+def maps(tmp_path: Path) -> Path:
+    path = tmp_path / "fake-maps"
+    path.write_text(FAKE_MAPS)
     path.chmod(0o755)
     return path
 

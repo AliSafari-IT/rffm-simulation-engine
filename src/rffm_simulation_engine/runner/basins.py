@@ -30,6 +30,8 @@ class NoList(Exception):
 class BasinReport:
     """Looks now and then, and sends what is new. A failure is logged, and never stops a run."""
 
+    what = "basins"
+
     def __init__(
         self, settings: Settings, api: Api, clock: Callable[[], float] = time.monotonic
     ) -> None:
@@ -55,23 +57,32 @@ class BasinReport:
             if self._settings.share_basin_list:
                 self._send(time_)
             elif not self._removed:
-                self._api.remove_basins()
+                self._remove()
                 self._removed = True
         except ApiUnavailable:
             pass  # the question for work says so too
         except ApiRefused as problem:
             self._paused_until = time_ + SEND_SECONDS  # an older API may be updated one day
-            self._warn(f"The list of basins was not taken. {problem}")
+            self._warn(f"The list of {self.what} was not taken. {problem}")
         except NoList as problem:
             self._warn(str(problem))
 
     def _send(self, time_: float) -> None:
-        basins = find_basins(self._settings)
-        if basins == self._sent and time_ - self._sent_at < SEND_SECONDS:
+        found = self._find()
+        if found == self._sent and time_ - self._sent_at < SEND_SECONDS:
             return
         self._sent = None  # not known until the API has answered
-        self._api.send_basins(basins)
-        self._sent, self._sent_at, self._problem = basins, time_, ""
+        self._put(found)
+        self._sent, self._sent_at, self._problem = found, time_, ""
+
+    def _find(self) -> dict:
+        return find_basins(self._settings)
+
+    def _put(self, found: dict) -> None:
+        self._api.send_basins(found)
+
+    def _remove(self) -> None:
+        self._api.remove_basins()
 
     def _warn(self, problem: str) -> None:
         if problem != self._problem:
@@ -109,7 +120,7 @@ def find_basins(settings: Settings) -> dict:
 
 def _entry(item: Any, clean: Callable[[str], str]) -> dict | None:
     """Only the known parts of an entry. None for a path that no run could use."""
-    if not isinstance(item, dict) or not _usable(item.get("path")):
+    if not isinstance(item, dict) or not usable_path(item.get("path")):
         return None
     if item.get("kind") not in KINDS:
         return None
@@ -123,7 +134,7 @@ def _entry(item: Any, clean: Callable[[str], str]) -> dict | None:
         "path": item["path"],
         "title": text("title", 200),
         "kind": item["kind"],
-        "basin": item["basin"] if _usable(item.get("basin")) else None,
+        "basin": item["basin"] if usable_path(item.get("basin")) else None,
         "second_tables": [
             ending
             for ending in (endings if isinstance(endings, list) else [])
@@ -133,7 +144,7 @@ def _entry(item: Any, clean: Callable[[str], str]) -> dict | None:
     }
 
 
-def _usable(path: Any) -> bool:
+def usable_path(path: Any) -> bool:
     """The API takes the same paths for a run."""
     return (
         isinstance(path, str)

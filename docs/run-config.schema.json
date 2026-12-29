@@ -1,0 +1,371 @@
+{
+  "$defs": {
+    "Domain": {
+      "additionalProperties": false,
+      "description": "Where the model is: the area with its prepared maps or mesh.",
+      "properties": {
+        "path": {
+          "description": "What the model starts from: its settings file (WetSpa) or its model folder (SFINCS)",
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "crs": {
+          "anyOf": [
+            {
+              "pattern": "^EPSG:[0-9]{4,6}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Coordinate system of the domain, when its files do not name it",
+          "title": "Crs"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "Domain",
+      "type": "object"
+    },
+    "InflowFile": {
+      "additionalProperties": false,
+      "description": "River flow at one or more points, from a file of ``rffm-flood inflow``.\n\nThe file names the points, their places and the times itself.",
+      "properties": {
+        "type": {
+          "const": "inflow_file",
+          "title": "Type",
+          "type": "string"
+        },
+        "path": {
+          "description": "Path inside the workspace folder",
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "path"
+      ],
+      "title": "InflowFile",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "MapOutput": {
+      "additionalProperties": false,
+      "description": "One map over the domain, from a period of the run.",
+      "properties": {
+        "type": {
+          "const": "map",
+          "title": "Type",
+          "type": "string"
+        },
+        "variable": {
+          "enum": [
+            "water_depth",
+            "water_level",
+            "velocity",
+            "runoff",
+            "interflow",
+            "recharge",
+            "moisture",
+            "evapotranspiration"
+          ],
+          "title": "Variable",
+          "type": "string"
+        },
+        "statistic": {
+          "enum": [
+            "max",
+            "mean",
+            "sum",
+            "last"
+          ],
+          "title": "Statistic",
+          "type": "string"
+        },
+        "window": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeWindow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Left out: the whole run"
+        }
+      },
+      "required": [
+        "type",
+        "variable",
+        "statistic"
+      ],
+      "title": "MapOutput",
+      "type": "object"
+    },
+    "SeriesBoundary": {
+      "additionalProperties": false,
+      "description": "Flow or water level at one place, constant or from a table.",
+      "properties": {
+        "type": {
+          "description": "discharge in m3/s into the model, water_level in m in the vertical datum of the domain",
+          "enum": [
+            "discharge",
+            "water_level"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[A-Za-z0-9_]{1,64}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "at": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_]{1,64}$",
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            }
+          ],
+          "description": "[x, y] in the CRS of the domain, or the name of a place that the model knows, such as a cross-section",
+          "title": "At"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Constant during the whole run",
+          "title": "Value"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "description": "Path inside the workspace folder",
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "CSV file with the columns time and value, instead of a constant",
+          "title": "Path"
+        }
+      },
+      "required": [
+        "type",
+        "name",
+        "at"
+      ],
+      "title": "SeriesBoundary",
+      "type": "object"
+    },
+    "SeriesOutput": {
+      "additionalProperties": false,
+      "description": "A value over time at places.",
+      "properties": {
+        "type": {
+          "const": "series",
+          "title": "Type",
+          "type": "string"
+        },
+        "variable": {
+          "enum": [
+            "discharge",
+            "water_level",
+            "water_depth",
+            "velocity"
+          ],
+          "title": "Variable",
+          "type": "string"
+        },
+        "at": {
+          "default": [],
+          "description": "Gauges of the domain. Empty: all of them",
+          "items": {
+            "pattern": "^[A-Za-z0-9_]{1,64}$",
+            "type": "string"
+          },
+          "title": "At",
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "variable"
+      ],
+      "title": "SeriesOutput",
+      "type": "object"
+    },
+    "TimeWindow": {
+      "additionalProperties": false,
+      "description": "The simulated period, on the clock of the input data.",
+      "properties": {
+        "start": {
+          "description": "Start of the first time step",
+          "format": "date-time",
+          "title": "Start",
+          "type": "string"
+        },
+        "end": {
+          "description": "End of the last time step",
+          "format": "date-time",
+          "title": "End",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "title": "TimeWindow",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "One run of one model.",
+  "properties": {
+    "format": {
+      "const": "rffm-run",
+      "default": "rffm-run",
+      "title": "Format",
+      "type": "string"
+    },
+    "schema": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema",
+      "type": "integer"
+    },
+    "solver": {
+      "description": "Id of the model, such as wetspa or sfincs",
+      "pattern": "^[a-z][a-z0-9_]{0,39}$",
+      "title": "Solver",
+      "type": "string"
+    },
+    "title": {
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    },
+    "domain": {
+      "$ref": "#/$defs/Domain"
+    },
+    "inputs": {
+      "default": {},
+      "description": "Input files that replace those of the domain, by the name that the model gives them, such as precip_file",
+      "patternProperties": {
+        "^[A-Za-z0-9_]{1,64}$": {
+          "description": "Path inside the workspace folder",
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "title": "Inputs",
+      "type": "object"
+    },
+    "boundaries": {
+      "default": [],
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "discharge": "#/$defs/SeriesBoundary",
+            "inflow_file": "#/$defs/InflowFile",
+            "water_level": "#/$defs/SeriesBoundary"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/InflowFile"
+          },
+          {
+            "$ref": "#/$defs/SeriesBoundary"
+          }
+        ]
+      },
+      "title": "Boundaries",
+      "type": "array"
+    },
+    "time": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TimeWindow"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Left out: the period that the domain and its inputs describe"
+    },
+    "outputs": {
+      "default": [],
+      "description": "Empty: what the model writes by itself",
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "map": "#/$defs/MapOutput",
+            "series": "#/$defs/SeriesOutput"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/SeriesOutput"
+          },
+          {
+            "$ref": "#/$defs/MapOutput"
+          }
+        ]
+      },
+      "title": "Outputs",
+      "type": "array"
+    },
+    "options": {
+      "default": {},
+      "description": "Settings that only this model has, checked by its adapter",
+      "patternProperties": {
+        "^[A-Za-z0-9_]{1,64}$": {
+          "$ref": "#/$defs/JsonValue"
+        }
+      },
+      "title": "Options",
+      "type": "object"
+    }
+  },
+  "required": [
+    "solver",
+    "title",
+    "domain"
+  ],
+  "title": "RunConfig",
+  "type": "object"
+}

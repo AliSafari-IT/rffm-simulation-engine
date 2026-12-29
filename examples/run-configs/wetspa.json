@@ -1,0 +1,17 @@
+{
+  "format": "rffm-run",
+  "schema": 1,
+  "solver": "wetspa",
+  "title": "Illinois River with less recharge",
+  "domain": {"path": "illinois-river/wetspa.json", "crs": "EPSG:26915"},
+  "outputs": [
+    {"type": "series", "variable": "discharge"},
+    {
+      "type": "map",
+      "variable": "runoff",
+      "statistic": "sum",
+      "window": {"start": "2004-04-20T00:00", "end": "2004-05-01T00:00"}
+    }
+  ],
+  "options": {"model": "semi", "parameters": {"kg": 0.005}}
+}

@@ -1,0 +1,17 @@
+{
+  "format": "rffm-run",
+  "schema": 1,
+  "solver": "sfincs",
+  "title": "Flood of May 2022, Siloam Springs to Watts",
+  "domain": {"path": "illinois-watts/sfincs", "crs": "EPSG:26915"},
+  "boundaries": [
+    {"type": "inflow_file", "path": "illinois-watts/inflow.json"},
+    {"type": "water_level", "name": "downstream", "at": [345000.0, 3998000.0], "value": 271.5}
+  ],
+  "time": {"start": "2022-05-04T00:00", "end": "2022-05-08T00:00"},
+  "outputs": [
+    {"type": "series", "variable": "water_level", "at": ["watts"]},
+    {"type": "map", "variable": "water_depth", "statistic": "max"}
+  ],
+  "options": {"advection": 1}
+}

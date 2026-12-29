@@ -223,6 +223,12 @@ flow of every step. It holds simulated flow only, and no folder names.
 
 `pilots/illinois-watts` uses this on a real river, with measured flow and a SFINCS model made from public data.
 
+## One interface for all models
+
+`rffm_simulation_engine.solvers` describes a run of any model in one form, and says what each model has to provide so
+that the platform can start it, follow it, stop it and collect its results. See
+[docs/solver-interface.md](docs/solver-interface.md). No model uses it yet.
+
 ## Getting started
 
 ```bash

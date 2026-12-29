@@ -1,0 +1,474 @@
+"""WetSpa behind the common interface. It runs the program ``rffm-wetspa`` of this computer.
+
+What each part of a run config means for WetSpa is in ``docs/solver-interface.md``.
+"""
+
+import csv
+import json
+import math
+import re
+import subprocess
+from collections import deque
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, ValidationError
+
+from ..flood.inflow import FloodError, from_wetspa
+from ..runner.failure import ENV_FILE, failure_texts
+from ..runner.privacy import PathRemover
+from ..runner.process import LOG_LINES, Program
+from ..runner.progress import ProgressReport
+from .adapter import SolverAdapter, inside
+from .config import MapOutput, Name, RunConfig, SeriesOutput
+from .state import (
+    ErrorCode,
+    OutputFile,
+    Progress,
+    RunError,
+    RunOutputs,
+    RunState,
+    RunStatus,
+    SolverError,
+)
+
+SETTINGS = "wetspa.json"
+OUTPUT = "output"
+INFLOW = "inflow.json"
+CHECK_SECONDS = 1800
+
+# Each table, and the grid that WetSpa uses instead of its values when the settings name one.
+TABLES = {
+    "precip_file": "precip_grid_file",
+    "pet_file": "pet_grid_file",
+    "temp_file": "temp_grid_file",
+}
+FILES = (*TABLES, *TABLES.values(), "obs_discharge_file")
+FOLDERS = ("grid_dir",)
+
+# The one statistic that WetSpa makes of each variable.
+STATISTICS = {
+    "runoff": "sum",
+    "interflow": "sum",
+    "recharge": "sum",
+    "evapotranspiration": "sum",
+    "moisture": "mean",
+}
+SCORES = ("nse", "kge", "pbias", "am")
+
+# What the input check calls an error, but only a calibration needs.
+ONLY_FOR_CALIBRATION = ("no_measured_flow", "same_series")
+
+TOO_OLD = (
+    "The rffm-wetspa on this computer is too old for this run.",
+    "Update it as the README of the runner describes, and try again.",
+)
+
+
+class Options(BaseModel):
+    """What a run config can set in ``options``. WetSpa itself checks the parameters."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model: Literal["distributed", "semi"] | None = None
+    routing: Literal["outlet", "river"] | None = None
+    runoff_scheme: Literal["original", "antecedent"] | None = None
+    drainage_exponent: Literal["table", "brooks_corey"] | None = None
+    parameters: dict[Name, FiniteFloat] = {}
+    inflow_gauges: Annotated[list[Name], Field(max_length=200)] = []
+    """Gauges whose flow goes into an inflow file, for the boundary of a flood model."""
+
+
+class WetSpaAdapter(SolverAdapter):
+    solver = "wetspa"
+
+    def __init__(
+        self, config: RunConfig, workspace: Path, folder: Path, command: str = "rffm-wetspa"
+    ) -> None:
+        """``command`` is the command line program of the model: a name on PATH or a path."""
+        super().__init__(config, workspace, folder)
+        self._command = command
+        self._clean = PathRemover(workspace, [folder, folder.resolve()])
+        self._log: deque[str] = deque(maxlen=LOG_LINES)
+        self._failure = folder / "failure.json"
+        self._progress = ProgressReport(folder / "progress.json", False, self._clean)
+        self._program: Program | None = None
+        self._end: RunStatus | None = None
+
+    # -- prepare --------------------------------------------------------------------------
+
+    def prepare(self) -> None:
+        self._options = self._checked_options()
+        if self.config.boundaries:
+            raise SolverError(
+                ErrorCode.UNSUPPORTED,
+                "WetSpa takes no boundaries: its water comes from the rainfall.",
+                "Leave out the boundaries.",
+            )
+        for output in self.config.outputs:
+            _check_output(output)
+        settings = self._settings()
+        self._write(settings)
+        basin = self._inspect()
+        self._check_period(basin)
+        self._check_gauges(basin)
+        if not basin["measured"]:
+            settings["obs_discharge_file"] = None  # WetSpa cannot score a table without values
+        if self.config.outputs:
+            settings["maps"] = [
+                self._map(output, basin)
+                for output in self.config.outputs
+                if isinstance(output, MapOutput)
+            ]
+        self._write(settings)
+
+    def _checked_options(self) -> Options:
+        try:
+            options = Options.model_validate(self.config.options)
+        except ValidationError as error:
+            problems = (f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in error.errors()[:5])
+            raise SolverError(
+                ErrorCode.INVALID_CONFIG,
+                f"The options for WetSpa are not right. {'; '.join(problems)}.",
+                f"WetSpa has the options {', '.join(Options.model_fields)}.",
+            ) from None
+        if options.inflow_gauges and self.config.domain.crs is None:
+            raise SolverError(
+                ErrorCode.INVALID_CONFIG,
+                "An inflow file needs the coordinate system of the basin, because the maps of "
+                "WetSpa do not name it.",
+                "Give domain.crs, such as EPSG:32615.",
+            )
+        return options
+
+    def _settings(self) -> dict[str, Any]:
+        """Settings that start from those of the basin. WetSpa itself puts the two together."""
+        domain = inside(self.workspace, self.config.domain.path)
+        if not domain.is_file():
+            raise SolverError(
+                ErrorCode.INVALID_CONFIG,
+                f"{self.config.domain.path} is not a file.",
+                "For WetSpa, domain.path is the settings file of the basin.",
+            )
+        settings: dict[str, Any] = {
+            "extends": str(domain),
+            # WetSpa puts the title in its own files without escaping it.
+            "title": re.sub(r"[^ -~]|['\"\\]", "-", self.config.title),
+            "output_dir": str((self.folder / OUTPUT).resolve()),
+        }
+        for name, path in self.config.inputs.items():
+            if name not in FILES + FOLDERS:
+                raise SolverError(
+                    ErrorCode.UNSUPPORTED,
+                    f'WetSpa has no input "{name}".',
+                    f"It has {', '.join(FILES + FOLDERS)}.",
+                )
+            found = inside(self.workspace, path)
+            if not (found.is_dir() if name in FOLDERS else found.is_file()):
+                kind = "folder" if name in FOLDERS else "file"
+                raise SolverError(ErrorCode.INPUT_INVALID, f"{path} is not a {kind}.")
+            settings[name] = str(found)
+        for table, grid in TABLES.items():
+            # Otherwise WetSpa would still take the values from the grid of the basin.
+            if table in settings:
+                settings.setdefault(grid, None)
+        options = self._options.model_dump(exclude={"inflow_gauges"}, exclude_none=True)
+        return settings | {name: value for name, value in options.items() if value != {}}
+
+    def _write(self, settings: dict[str, Any]) -> None:
+        text = json.dumps(settings, indent=2) + "\n"
+        (self.folder / SETTINGS).write_text(text, encoding="utf-8")
+
+    def _inspect(self) -> dict[str, Any]:
+        """The input check of WetSpa. It reads all tables and maps, and runs no model."""
+        file = self.folder / "inspection.json"
+        self._start("inspect", "-o", str(file))
+        code = self._program.wait(CHECK_SECONDS)
+        if code is None:
+            self._program.stop()
+            raise SolverError(ErrorCode.TIMEOUT, "The check of the input data took too long.")
+        if code:
+            raise self._why("inspect", code)
+        self._program = None  # from here on it is the model run
+        report = _read_json(file)
+        try:
+            basin, findings = report["basin"], report["findings"]
+            errors = [f for f in findings if f["severity"] == "error" and _stops_a_run(f)]
+            if errors:
+                missing = any(f["code"] == "missing_file" for f in errors)
+                raise SolverError(
+                    ErrorCode.INPUT_MISSING if missing else ErrorCode.INPUT_INVALID,
+                    self._clean(" ".join(f["message"] for f in errors[:5])),
+                    "Correct the tables or maps of the basin, then start again.",
+                )
+            step = timedelta(hours=basin["dt_hours"])
+            # WetSpa names a time step by its end.
+            return {
+                "step": step,
+                "start": datetime.fromisoformat(basin["start"]) - step,
+                "end": datetime.fromisoformat(basin["end"]),
+                "gauges": list(basin["gauges"]),
+                "measured": all(f["code"] != "no_measured_flow" for f in findings),
+            }
+        except (KeyError, TypeError, ValueError):
+            raise SolverError(ErrorCode.SOLVER_MISSING, *TOO_OLD) from None
+
+    def _check_period(self, basin: dict[str, Any]) -> None:
+        time = self.config.time
+        if time and (time.start, time.end) != (basin["start"], basin["end"]):
+            raise SolverError(
+                ErrorCode.UNSUPPORTED,
+                f"WetSpa always runs the whole period of its tables, {basin['start']} to "
+                f"{basin['end']}, and not {time.start} to {time.end}.",
+                "Leave out the time, or give tables of the period that you want.",
+            )
+
+    def _check_gauges(self, basin: dict[str, Any]) -> None:
+        names = list(self._options.inflow_gauges)
+        for output in self.config.outputs:
+            if isinstance(output, SeriesOutput):
+                names += output.at
+        for name in names:
+            if name not in basin["gauges"]:
+                known = ", ".join(basin["gauges"]) or "none"
+                raise SolverError(
+                    ErrorCode.INVALID_CONFIG,
+                    f'The basin has no gauge "{name}".',
+                    f"Its gauges: {known}. The flow at the outlet is always written.",
+                )
+
+    def _map(self, output: MapOutput, basin: dict[str, Any]) -> dict[str, str]:
+        start, end, step = basin["start"], basin["end"], basin["step"]
+        if window := output.window:
+            whole_steps = not (window.start - start) % step and not (window.end - start) % step
+            if window.start < start or window.end > end or not whole_steps:
+                raise SolverError(
+                    ErrorCode.INVALID_CONFIG,
+                    f"WetSpa cannot make the {output.variable} map of {window.start} to "
+                    f"{window.end}.",
+                    f"The period must lie within {start} to {end}, and start and end with a time "
+                    f"step of {step // timedelta(hours=1)} h.",
+                )
+            start, end = window.start, window.end
+        # WetSpa takes the steps that end from the first to the last of these hours. One hour
+        # after the start excludes the step before, also in tables that write midnight as 24.
+        first = start + timedelta(hours=1)
+        return {"variable": output.variable, "start": first.isoformat(), "end": end.isoformat()}
+
+    # -- run ------------------------------------------------------------------------------
+
+    def run(self) -> None:
+        if self._end is None:
+            self._start("run", "--progress", str(self._progress.file))
+
+    def _start(self, step: str, *arguments: str) -> None:
+        # Absolute, because the program runs in the run folder.
+        settings = str((self.folder / SETTINGS).resolve())
+        paths = [str(Path(a).resolve()) if not a.startswith("-") else a for a in arguments]
+        self._failure.unlink(missing_ok=True)
+        try:
+            self._program = Program(
+                [self._command, step, settings, *paths],
+                self.folder,
+                self._log,
+                {ENV_FILE: str(self._failure.resolve())},
+            )
+        except OSError as error:
+            raise SolverError(
+                ErrorCode.SOLVER_MISSING,
+                f"The model program did not start: {error.strerror}.",
+                "Look if rffm-wetspa is installed on this computer, then start again.",
+            ) from None
+
+    def status(self) -> RunStatus:
+        if self._end:
+            return self._end
+        if self._program is None:
+            return RunStatus(state=RunState.QUEUED)
+        code = self._program.wait(0)
+        found: dict[str, Any] = {"progress": self._how_far(), "log": list(self._log)}
+        if code is None:
+            return RunStatus(state=RunState.RUNNING, **found)
+        error = self._why("run", code).error if code else self._impossible()
+        state = RunState.FAILED if error else RunState.SUCCEEDED
+        self._end = RunStatus(state=state, error=error, **found)
+        return self._end
+
+    def cancel(self) -> None:
+        if self._end:
+            return
+        if self._program:
+            if self._program.wait(0) is None:
+                self._program.stop()
+            else:
+                return  # it ended by itself, and status() tells how
+        self._end = RunStatus(state=RunState.CANCELLED, log=list(self._log))
+
+    def _how_far(self) -> Progress | None:
+        data = self._progress.news().get("progress")
+        if not data:
+            return None
+        return Progress(
+            step=data["step"],
+            done=min(data["done"], data["total"]),
+            total=data["total"],
+            seconds_left=data.get("seconds_left"),
+            warnings=data.get("warnings", []),
+        )
+
+    def _why(self, step: str, code: int) -> SolverError:
+        known = self._failure.is_file()
+        if code == 2 and not known:
+            # The program explains every other error in the failure file. This one is about the
+            # command line itself: a step or an option that it does not have.
+            return SolverError(ErrorCode.SOLVER_MISSING, *TOO_OLD)
+        what, todo = failure_texts(step, code, self._failure, list(self._log))
+        return SolverError(_code(what, step, known), self._clean(what), self._clean(todo))
+
+    def _impossible(self) -> RunError | None:
+        try:
+            possible = _read_json(self.folder / OUTPUT / "run.json").get("flow_possible")
+        except SolverError as problem:
+            return problem.error
+        if possible is not False:
+            return None
+        return SolverError(
+            ErrorCode.UNSTABLE,
+            "The model gave impossible flow, with more water than fell as rain.",
+            "Correct the parameters, then start again.",
+        ).error
+
+    # -- outputs --------------------------------------------------------------------------
+
+    def collect_outputs(self) -> RunOutputs:
+        output = self.folder / OUTPUT
+        run = _read_json(output / "run.json")
+        files = [
+            _output_file("discharge", "series", "discharge.csv", "text/csv"),
+            _output_file("balance", "series", "balance.csv", "text/csv"),
+        ]
+        if run.get("gauges"):
+            files.append(_output_file("gauges", "series", "gauges.csv", "text/csv"))
+        for path in sorted((output / "maps").glob("*.asc")):
+            variable, _, number = path.stem.rpartition("_")
+            name = f"{variable}_{STATISTICS.get(variable, 'map')}"
+            name += "" if number == "1" else f"_{number}"
+            files.append(_output_file(name, "map", f"maps/{path.name}", "text/plain"))
+        files.append(_output_file("run", "report", "run.json", "application/json"))
+        for file in files:
+            path = self.folder / file.path
+            if not path.is_file() or not path.stat().st_size:
+                raise _damaged(path.name)
+        if self._options.inflow_gauges:
+            files.append(self._inflow(output))
+        return RunOutputs(files=files, summary=self._summary(output, run))
+
+    def _inflow(self, output: Path) -> OutputFile:
+        try:
+            inflow = from_wetspa(output, self.config.domain.crs, self._options.inflow_gauges)
+            inflow.save(self.folder / INFLOW)
+        except FloodError as problem:
+            raise SolverError(
+                ErrorCode.OUTPUT_INVALID,
+                f"The inflow file could not be made. {self._clean(str(problem))}",
+            ) from None
+        return OutputFile(name="inflow", type="inflow", path=INFLOW, media_type="application/json")
+
+    def _summary(self, output: Path, run: dict[str, Any]) -> dict[str, float | int | str | None]:
+        names = ("version", "variant", "time_steps", "dt_hours", "runtime_seconds")
+        summary = {name: run.get(name) for name in names}
+        try:
+            with (output / "discharge.csv").open(newline="", encoding="utf-8") as file:
+                rows = csv.DictReader(file)
+                flows = [float(row["q_m3s"]) for row in rows]
+        except (KeyError, TypeError, ValueError):
+            raise _damaged("discharge.csv") from None
+        if len(flows) != run.get("time_steps") or not all(map(math.isfinite, flows)):
+            raise _damaged("discharge.csv")
+        summary["max_q_m3s"] = max(flows)
+        summary["mean_q_m3s"] = sum(flows) / len(flows)
+        return summary | self._scores(output / "discharge.csv")
+
+    def _scores(self, discharge: Path) -> dict[str, float]:
+        """How well the flow at the outlet fits the measured flow, when there is any."""
+        with discharge.open(encoding="utf-8") as file:
+            if "q_obs_m3s" not in file.readline():
+                return {}
+        try:
+            answer = subprocess.run(
+                [self._command, "evaluate", str(discharge.resolve())],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=CHECK_SECONDS,
+            )
+            scores = json.loads(answer.stdout)
+            return {name: scores[name] for name in SCORES if math.isfinite(scores[name])}
+        except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+            return {}  # the flow itself is there, and that is what the run is for
+
+
+def _check_output(output: SeriesOutput | MapOutput) -> None:
+    if isinstance(output, SeriesOutput):
+        if output.variable != "discharge":
+            raise SolverError(
+                ErrorCode.UNSUPPORTED,
+                f"WetSpa does not calculate the {output.variable} over time.",
+                "It gives the discharge. Water levels and velocities need a flood model.",
+            )
+        return
+    statistic = STATISTICS.get(output.variable)
+    if statistic != output.statistic:
+        raise SolverError(
+            ErrorCode.UNSUPPORTED,
+            f"WetSpa makes no map of {output.variable} with the statistic {output.statistic}.",
+            f"It makes {', '.join(f'{name} ({kind})' for name, kind in STATISTICS.items())}.",
+        )
+
+
+def _stops_a_run(finding: dict[str, Any]) -> bool:
+    # WetSpa skips measured flow below zero, and it does not change the simulation.
+    skipped = finding["table"] == "flow" and finding["code"] == "values_negative"
+    return finding["code"] not in ONLY_FOR_CALIBRATION and not skipped
+
+
+def _code(what: str, step: str, explained: bool) -> ErrorCode:
+    """The failure file of WetSpa has texts for people and no code."""
+    text = what.lower()
+    if "memory is full" in text or "out of memory" in text or "not enough memory" in text:
+        return ErrorCode.OUT_OF_MEMORY
+    if not explained:
+        return ErrorCode.SOLVER_FAILED
+    if "disk is full" in text:
+        return ErrorCode.DISK_FULL
+    if "wetspa executable not found" in text or "rffm_wetspa_bin" in text:
+        return ErrorCode.SOLVER_MISSING
+    if "not found" in text:
+        if f"{OUTPUT}/" in text:  # the model ended well, and left something out
+            return ErrorCode.OUTPUT_INVALID
+        return ErrorCode.INPUT_MISSING
+    if "settings of the basin" in text or "json file" in text:
+        return ErrorCode.INVALID_CONFIG
+    return ErrorCode.INPUT_INVALID if step == "inspect" else ErrorCode.SOLVER_FAILED
+
+
+def _output_file(name: str, kind: str, path: str, media_type: str) -> OutputFile:
+    return OutputFile(name=name, type=kind, path=f"{OUTPUT}/{path}", media_type=media_type)
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        data = None
+    if not isinstance(data, dict):
+        raise _damaged(path.name)
+    return data
+
+
+def _damaged(name: str) -> SolverError:
+    return SolverError(
+        ErrorCode.OUTPUT_INVALID,
+        f"The model wrote no usable {name}.",
+        "Look if the disk is full, then start again.",
+    )

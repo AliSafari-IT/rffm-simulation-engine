@@ -13,6 +13,45 @@ LINE_LENGTH = 1000
 STOP_SECONDS = 10
 
 
+class Program:
+    """A program that runs beside this one, with everything it starts itself."""
+
+    def __init__(
+        self,
+        arguments: Sequence[str],
+        folder: Path,
+        log: deque[str],
+        environment: Mapping[str, str] | None = None,
+    ) -> None:
+        """Start it. ``environment`` adds to the runner's own, and ``log`` gets its lines."""
+        # A list of arguments and no shell: nothing in them is ever read as a command. The new
+        # session puts the program and its children in one group, which can be stopped as a whole.
+        self._process = subprocess.Popen(
+            list(arguments),
+            cwd=folder,
+            env=os.environ | (environment or {}),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        self._reader = threading.Thread(target=_read_lines, args=(self._process, log), daemon=True)
+        self._reader.start()
+
+    def wait(self, seconds: float) -> int | None:
+        """The exit code, or None when the program still runs after this time."""
+        try:
+            code = self._process.wait(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            return None
+        # A child that outlived the program could hold the pipe open, so do not wait for ever.
+        self._reader.join(timeout=5)
+        return code
+
+    def stop(self) -> None:
+        _stop_group(self._process)
+
+
 def run_program(
     arguments: Sequence[str],
     folder: Path,
@@ -26,31 +65,13 @@ def run_program(
     ``on_wait`` is called every ``wait_seconds``. When it raises, or the runner itself is
     stopped, the program and all processes it started are stopped too.
     """
-    # A list of arguments and no shell: nothing in them is ever read as a command. The new
-    # session puts the program and its children in one group, which can be stopped as a whole.
-    process = subprocess.Popen(
-        list(arguments),
-        cwd=folder,
-        env=os.environ | (environment or {}),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        start_new_session=True,
-    )
-    reader = threading.Thread(target=_read_lines, args=(process, log), daemon=True)
-    reader.start()
+    program = Program(arguments, folder, log, environment)
     try:
-        while True:
-            try:
-                code = process.wait(timeout=wait_seconds)
-                break
-            except subprocess.TimeoutExpired:
-                on_wait()
+        while (code := program.wait(wait_seconds)) is None:
+            on_wait()
     except BaseException:
-        _stop_group(process)
+        program.stop()
         raise
-    # A child that outlived the program could hold the pipe open, so do not wait for ever.
-    reader.join(timeout=5)
     return code
 
 

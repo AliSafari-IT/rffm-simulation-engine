@@ -8,16 +8,17 @@
 | `state` | the states of a run, its progress, its errors and its outputs |
 | `adapter` | `SolverAdapter`: what each model provides, and `execute`, which carries out a run |
 | `wetspa` | `WetSpaAdapter`: the first model behind the interface |
+| `sfincs` | `SfincsAdapter`: the first flood model |
 | `registry` | `MODELS`: the models that the platform offers, each with its adapter |
 
-The flood models follow (#3). The runner carries out a job of the type `run_model` through this interface. It still knows
+The runner carries out a job of the type `run_model` through this interface. It still knows
 the older `run_package`, which starts WetSpa directly.
 
 ## Run config
 
 A JSON file. [run-config.schema.json](run-config.schema.json) is its JSON Schema, for the API and the website. Examples:
-[WetSpa](../examples/run-configs/wetspa.json) and [SFINCS](../examples/run-configs/sfincs.json). They show the form; the
-paths and the water level in them are made up.
+[WetSpa](../examples/run-configs/wetspa.json) and [SFINCS](../examples/run-configs/sfincs.json). They belong together:
+the second takes the river flow that a run like the first makes.
 
 | Key | Meaning |
 |---|---|
@@ -114,6 +115,47 @@ together. The folder of the basin is only read.
 - `summary` has the highest and mean flow at the outlet, and with measured flow the scores `nse`, `kge`, `pbias` and
   `am`.
 
+## SFINCS
+
+`SfincsAdapter` runs SFINCS 2.5.0 of Deltares in its Docker image, or a program of the computer. It copies the files that
+`sfincs.inp` names into the run folder, so the folder of the flood model is only read. It needs the extra `sfincs` of this
+package.
+
+| Part of the run config | For SFINCS |
+|---|---|
+| `domain.path` | the folder of the flood model, with `sfincs.inp` and a regular grid |
+| `domain.crs` | not needed. When given, it must be that of the flood model |
+| `inputs` | none: refused |
+| `boundaries` | one `inflow_file`. The types `discharge` and `water_level` are refused: put them into the flood model |
+| `time` | any period that the inflow covers. Left out: `tstart` to `tstop` of the flood model |
+| `outputs`, `series` | `water_level` at the points of `obsfile` and `discharge` through the lines of `crsfile`. Both are always written, for all places |
+| `outputs`, `map` | the `max` of `water_depth` (always written), `water_level` or `velocity`, over the whole run. As `.asc` files, only for square cells without rotation |
+| `options` | `advection` and `alpha` |
+
+The folder of the flood model can hold a file `rffm-flood.json`:
+
+```json
+{
+  "title": "Illinois River, Siloam Springs to Watts",
+  "vertical_datum": "NAVD88",
+  "inflow": {"siloam_springs": [[362550, 3996510], [362570, 3996510]]}
+}
+```
+
+`inflow` names each gauge of the hydrological model, and the cells where its river enters. The flow of the gauge is shared
+equally by them. This replaces the place in the inflow file, which is the middle of a coarser cell and can be beside the
+river. The gauges in the inflow file must be exactly these. Without `rffm-flood.json`, the places in the inflow file count.
+
+- With detail inside the cells (`sbgfile`), the depth is the volume of water in a cell divided by its area. In a cell at
+  the edge of a river it is less than the depth in the river.
+- When a run has another period than the flood model, `tref` moves with it, unless the model has other files with values
+  over time. Those count from `tref`.
+- The program uses all processor cores. Set `OMP_NUM_THREADS` for a program that is not in Docker to change that.
+- Its results file has the format `rffm-flood-map`, which the map page of the website opens: the largest depths as a grey
+  picture in web mercator, the highest levels at the points, `summary`, and in `inflow` the river flow that went in.
+- `summary` has `inflow_million_m3`, `flooded_area_km2` and `max_depth_m` (both count water of 0.1 m or more), and the
+  highest flow through each line.
+
 ## States
 
 The words are those of the job status in rffm-backend-api.
@@ -158,5 +200,9 @@ The API takes a run config as a job of the type `run_model`, and stores the erro
 that a runner has, it names a feature such as `model_wetspa` when it asks for work. The API gives a run only to a runner
 that names its model, so an older runner never gets one that it does not know.
 
+`model_sfincs` is only among them when the owner of the computer has set `sfincs_command`. Such a runner also adds the
+flood models and the inflow files of the workspace to the list of basins, as `flood_models` and `inflows`: their paths,
+titles, periods, coordinate systems and gauges, and never the flow.
+
 The run happens in a temporary folder. At the end the runner copies the files of the model and `run-config.json` to a new
-folder `runs/<date>-<job id>` beside the settings file of the basin.
+folder `runs/<date>-<job id>` beside the settings file of the basin, or in the folder of the flood model.

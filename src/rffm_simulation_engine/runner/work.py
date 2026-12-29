@@ -25,8 +25,7 @@ from .mapsteps import FEATURE, ProjectReport, failed_step, find_project, step_ch
 from .privacy import PathRemover
 from .process import LOG_LINES, run_program
 from .progress import ProgressReport
-from .runs import FEATURES as MODELS
-from .runs import run_model
+from .runs import model_features, run_model
 from .settings import Settings, SettingsError
 
 POLL_SECONDS = 10
@@ -106,7 +105,7 @@ class Runner:
     def run_next(self) -> bool:
         """Carry out one job. Returns False when none is waiting."""
         maps = (FEATURE,) if self._settings.maps_command else ()
-        job = self._api.take_next((*MODELS, *maps))
+        job = self._api.take_next((*model_features(self._settings), *maps))
         if job is None:
             return False
         logger.info("Job %s: started (%s)", job.id, job.config_path)

@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .adapter import SolverAdapter
 from .config import Name, RunConfig, SolverId
+from .sfincs import VERSION, SfincsAdapter, SfincsOptions
 from .state import ErrorCode, SolverError
 from .wetspa import Options, WetSpaAdapter
 
@@ -64,7 +65,42 @@ def _wetspa() -> Model:
     return Model(info, WetSpaAdapter)
 
 
-MODELS: dict[str, Model] = {model.info.id: model for model in (_wetspa(),)}
+def _sfincs() -> Model:
+    text = {"type": "string"}
+    number = {"type": "number"}
+    info = ModelInfo(
+        id=SfincsAdapter.solver,
+        name="SFINCS",
+        type="hydraulic",
+        version=VERSION,
+        description="Turns river flow into a map of the flooded area and the water depth. It takes "
+        "the flow from a run of WetSpa, and needs a flood model of the place.",
+        # Only what RFFM itself needs. SFINCS has many more keywords.
+        config_schema={
+            "title": "sfincs.inp",
+            "description": "A text file with a line `keyword = value` for each setting. The "
+            "manual of SFINCS describes all keywords.",
+            "type": "object",
+            "properties": {
+                "mmax": {"type": "integer", "description": "Columns of the grid"},
+                "nmax": {"type": "integer", "description": "Rows of the grid"},
+                "dx": number | {"description": "Width of a cell (m)"},
+                "dy": number | {"description": "Height of a cell (m)"},
+                "x0": number | {"description": "Corner of the grid, east"},
+                "y0": number | {"description": "Corner of the grid, north"},
+                "epsg": {"type": "integer", "description": "Coordinate system"},
+                "tstart": text | {"description": "Start of the run, such as 20040422 000000"},
+                "tstop": text | {"description": "End of the run"},
+                "mskfile": text | {"description": "Which cells are active"},
+            },
+            "required": ["mmax", "nmax", "dx", "dy", "epsg", "tstart", "tstop", "mskfile"],
+        },
+        options_schema=SfincsOptions.model_json_schema(),
+    )
+    return Model(info, SfincsAdapter)
+
+
+MODELS: dict[str, Model] = {model.info.id: model for model in (_wetspa(), _sfincs())}
 
 
 def adapter_for(config: RunConfig) -> type[SolverAdapter]:

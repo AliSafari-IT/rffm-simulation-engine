@@ -52,7 +52,8 @@ def _inflow(arguments: argparse.Namespace) -> None:
 
 
 def _sfincs(arguments: argparse.Namespace) -> None:
-    written = sfincs.write(Inflow.load(arguments.inflow), arguments.model)
+    inflow = sfincs.place(Inflow.load(arguments.inflow), sfincs.read_about(arguments.model))
+    written = sfincs.write(inflow, arguments.model)
     print(f"Inflow from {written.start} to {written.stop}:")
     for name, volume in written.volumes_m3.items():
         print(f"{name}: {volume:.4g} m3")

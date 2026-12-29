@@ -38,8 +38,8 @@ def test_the_schemas_of_wetspa_belong_together() -> None:
 
 
 def test_an_unknown_model_is_refused() -> None:
-    with pytest.raises(SolverError, match='no model "sfincs"') as problem:
-        adapter_for(run_config("sfincs"))
+    with pytest.raises(SolverError, match='no model "other"') as problem:
+        adapter_for(run_config("other"))
     assert problem.value.error.code == "unsupported"
 
 

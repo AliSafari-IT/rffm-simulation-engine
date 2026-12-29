@@ -66,10 +66,29 @@ On Windows, use WSL.
 
 ### Model runs
 
-A run that names its model (`run_model`) goes through the [common interface](docs/solver-interface.md). WetSpa is the only
-model so far. The runner checks the input data first, runs the model in a temporary folder, and keeps its files in a new
+A run that names its model (`run_model`) goes through the [common interface](docs/solver-interface.md). The models
+are WetSpa and the flood model SFINCS. For WetSpa, the runner checks the input data first, runs the model in a temporary folder, and keeps its files in a new
 folder `runs/<date>-<job id>` beside the settings file of the basin. You can delete old ones. The older `run_package`
 runs WetSpa directly and writes into the output folder that the settings file names.
+
+### Flood maps
+
+The runner can also run the flood model [SFINCS](https://sfincs.readthedocs.io) of Deltares with the river flow of a
+WetSpa run. This is off until you switch it on, because their program has
+[a license of its own](https://download.deltares.nl/sfincs). You need Docker and an x86-64 processor:
+
+```bash
+~/rffm/bin/pip install --upgrade "$HOME/rffm-simulation-engine[sfincs]"
+echo 'sfincs_command = "docker"' >> ~/.config/rffm/runner.toml
+systemctl --user restart rffm-runner
+```
+
+1. Put the folder of a flood model in the workspace, with `sfincs.inp` and a
+   [`rffm-flood.json`](docs/solver-interface.md#sfincs) that names the gauges where the river enters.
+2. Run WetSpa, and choose that flood model under "Also save the river flow for a flood model".
+3. Run SFINCS with that flow. The files are kept in `runs/<date>-<job id>` in the folder of the flood model.
+
+With SFINCS switched on, the list of basins also names the flood models and the files with river flow (`inflow*.json`).
 
 ### Calibrations
 
@@ -192,7 +211,8 @@ It runs while you are signed in to the computer. `loginctl enable-linger` keeps 
 ## From WetSpa to a flood model
 
 `rffm-flood` hands the river flow of a finished WetSpa run to a flood model. The first one is
-[SFINCS](https://sfincs.readthedocs.io) of Deltares. The command changes the input of a SFINCS model that you already
+[SFINCS](https://sfincs.readthedocs.io) of Deltares. The runner does all of this by itself, see
+[Flood maps](#flood-maps). These are the same steps by hand. The command changes the input of a SFINCS model that you already
 have. It does not make that model and does not run it.
 
 1. In the settings of the WetSpa basin, put a gauge on every river that enters the flood model, and run WetSpa.
@@ -216,7 +236,7 @@ What to know:
 - Water that enters the river between the gauges is not included, because WetSpa does not report it. Put gauges on the
   side streams to keep that part small.
 - A point lies in the middle of the WetSpa cell where the gauge is. With a finer SFINCS grid that can be beside the
-  river. Then correct `x` and `y` in the inflow file.
+  river. Then correct `x` and `y` in the inflow file, or name the right cells in `rffm-flood.json` of the flood model.
 - WetSpa gives the mean flow of each time step, and it is held during that step. Daily steps flatten a flood peak, so
   use hourly steps for floods.
 - Both models must use the same clock. WetSpa tables do not name a time zone.
@@ -234,15 +254,14 @@ flow of every step. It holds simulated flow only, and no folder names.
 
 `rffm_simulation_engine.solvers` describes a run of any model in one form, and says what each model has to provide so
 that the platform can start it, follow it, stop it and collect its results. See
-[docs/solver-interface.md](docs/solver-interface.md). WetSpa is the first model behind it, and
-[docs/models.json](docs/models.json) lists the models for the model selector of the website. The runner does not
-use the interface yet: it still starts WetSpa in its own way.
+[docs/solver-interface.md](docs/solver-interface.md). WetSpa and SFINCS are behind it, and
+[docs/models.json](docs/models.json) lists the models for the model selector of the website.
 
 ## Getting started
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e ".[dev,sfincs]"
 ruff check . && pytest
 ```
 

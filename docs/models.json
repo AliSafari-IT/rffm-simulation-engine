@@ -214,11 +214,13 @@
             "type": "string"
           },
           "grid_dir": {
+            "description": "Folder with the parameter and routing grids (.asc)",
             "format": "path",
             "title": "Grid Dir",
             "type": "string"
           },
           "precip_file": {
+            "description": "Precipitation (mm per time step), station table",
             "format": "path",
             "title": "Precip File",
             "type": "string"
@@ -234,6 +236,7 @@
               }
             ],
             "default": null,
+            "description": "Potential evapotranspiration (mm per time step), station table",
             "title": "Pet File"
           },
           "temp_file": {
@@ -247,6 +250,7 @@
               }
             ],
             "default": null,
+            "description": "Air temperature (degC), station table; needed for snow",
             "title": "Temp File"
           },
           "precip_grid_file": {
@@ -302,16 +306,19 @@
               }
             ],
             "default": null,
+            "description": "Observed discharge at the outlet (m3/s), station table",
             "title": "Obs Discharge File"
           },
           "output_dir": {
             "default": "output",
+            "description": "Folder for the results",
             "format": "path",
             "title": "Output Dir",
             "type": "string"
           },
           "dt_hours": {
             "default": 24,
+            "description": "Time step (h)",
             "minimum": 1,
             "title": "Dt Hours",
             "type": "integer"
@@ -328,6 +335,7 @@
           },
           "routing": {
             "default": "river",
+            "description": "river: cells to the river of their subbasin, then along the river; outlet: cells straight to the basin outlet",
             "enum": [
               "outlet",
               "river"
@@ -337,6 +345,7 @@
           },
           "runoff_scheme": {
             "default": "original",
+            "description": "antecedent: runoff also depends on earlier rain (parameters m7 and m8)",
             "enum": [
               "original",
               "antecedent"
@@ -346,6 +355,7 @@
           },
           "drainage_exponent": {
             "default": "table",
+            "description": "Soil drainage. table: exponent of the soil table; brooks_corey: 3 + 2/B",
             "enum": [
               "table",
               "brooks_corey"
@@ -355,16 +365,19 @@
           },
           "legacy_compat": {
             "default": false,
+            "description": "Reproduce the original model, with its known defects",
             "title": "Legacy Compat",
             "type": "boolean"
           },
           "quiet": {
             "default": false,
+            "description": "Print no progress",
             "title": "Quiet",
             "type": "boolean"
           },
           "write_uh": {
             "default": false,
+            "description": "Also write the unit hydrographs, uh_cell.txt and uh_river.txt",
             "title": "Write Uh",
             "type": "boolean"
           },

@@ -44,3 +44,7 @@ scratch/
 *.log
 # HEC-RAS / LISFLOOD-FP binaries are installed separately, never committed
 bin/
+
+# Documentation site, made at every build
+/docs/_build/
+/docs/_generated/

@@ -2,6 +2,9 @@
 
 Hydraulic model execution & orchestration for the **River Flow & Flood Modelling (RFFM) Platform**.
 
+Documentation: **[rffm-simulation-engine.readthedocs.io](https://rffm-simulation-engine.readthedocs.io)**, built from
+this README and [`docs/`](docs) on every push to `main`.
+
 ## Role in the platform
 
 The engine runs the physics. It hides solver-specific details behind one interface so the rest of the
@@ -25,8 +28,9 @@ Each computer is linked to one modeler and receives only that person's runs.
 
 ### Install on Linux
 
-1. Build the model core as described in [rffm-wetspa](https://github.com/AliSafari-IT/rffm-wetspa). This gives the
-   program `build/wetspa`. The commands below expect `rffm-wetspa` and `rffm-simulation-engine` in your home folder.
+1. Get [rffm-wetspa](https://github.com/AliSafari-IT/rffm-wetspa) and build the model core as
+   [its documentation](https://rffm-wetspa.readthedocs.io/en/latest/installation.html) describes. The model is not
+   public yet, so you need access to that repository. This gives the program `build/wetspa`. The commands below expect `rffm-wetspa` and `rffm-simulation-engine` in your home folder.
 2. Install the model's command line program and the runner together:
 
    ```bash

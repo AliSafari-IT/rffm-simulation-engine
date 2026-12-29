@@ -92,7 +92,7 @@ The roughness of the woods matters most.
 ## From rainfall to a flood map
 
 `wetspa_model.py` makes the same model without a flow in it, for the common interface of the solvers. WetSpa then gives
-the flow, from the [Illinois River example](https://github.com/AliSafari-IT/rffm-wetspa/tree/main/testbasins/examples):
+the flow, from the [Illinois River example](https://rffm-wetspa.readthedocs.io/en/latest/_generated/example-basin.html):
 
 ```bash
 python wetspa_model.py --help

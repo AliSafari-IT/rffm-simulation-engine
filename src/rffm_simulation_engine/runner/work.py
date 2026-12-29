@@ -133,13 +133,13 @@ class Runner:
             )
         results = temporary / "results.json"
         failure = temporary / "failure.json"
-        progress = ProgressReport(
-            temporary / "progress.json", self._settings.share_monthly_values, clean
-        )
         if job.type == "map_step":
             config = find_project(self._settings.workspace, job.config_path, job.options)
         else:
             config = find_config(self._settings.workspace, job.config_path)
+        private = self._settings.is_private(config)
+        monthly = self._settings.share_monthly_values and not private
+        progress = ProgressReport(temporary / "progress.json", monthly, clean)
         stop_file: Path | None = None  # set once this model can end its search early
 
         def report() -> None:
@@ -200,13 +200,26 @@ class Runner:
                 raise
             return step_result(read_results(results), clean)
 
-        observed = ["--include-observed"] if self._settings.include_observed else []
+        def bundle(step: str, source: Path) -> bytes:
+            """Pack the results, with the observed discharge when it may and can be sent."""
+            pack = (step, str(source), "-o", str(results))
+            if self._settings.include_observed and not private and has_observed(config):
+                model(*pack, "--include-observed")
+                if not results.is_file() or results.stat().st_size <= MAX_RESULTS_BYTES:
+                    return read_results(results)
+                logger.warning(
+                    "Job %s: the results are too large with the observed discharge, so it is "
+                    "left out.",
+                    job.id,
+                )
+            model(*pack)
+            return read_results(results)
+
         if job.type == "run_package":
             follow = ["--progress", str(progress.file)] if self._knows("run", "--progress") else []
             model("run", str(config), *follow, every=RUN_HEARTBEAT_SECONDS)
             heartbeat()  # packing the results takes a moment too
-            model("bundle", str(config), "-o", str(results), *observed)
-            return read_results(results)
+            return bundle("bundle", config)
 
         def inspect(suffix: list[str], *more: str) -> bytes:
             self._check_model("inspect")
@@ -214,7 +227,6 @@ class Runner:
             return read_results(results)
 
         if job.type == "inspection":
-            monthly = self._settings.share_monthly_values
             try:
                 suffix = suffix_arguments(job.options)
             except NotAllowed as problem:
@@ -243,9 +255,7 @@ class Runner:
             raise JobFailed(f"Cannot make the output folder: {error.strerror}.") from None
         workers = f"--workers={self._settings.workers}"
         files = ["-o", str(output), "--progress", str(progress.file)]
-        if self._settings.share_monthly_values and self._knows(
-            "calibrate-basin", "--progress-monthly"
-        ):
+        if monthly and self._knows("calibrate-basin", "--progress-monthly"):
             files.append("--progress-monthly")
         if self._knows("calibrate-basin", "--stop-file"):
             stop_file = temporary / "stop"
@@ -256,9 +266,9 @@ class Runner:
         while progress.stored != before:
             before = progress.stored
             self._deliver(report)
-        model("bundle-calibration", str(output), "-o", str(results), *observed)
+        content = bundle("bundle-calibration", output)
         folder = output.relative_to(self._settings.workspace.resolve())
-        return add_folder(read_results(results), folder)
+        return add_folder(content, folder)
 
     def _maps_program(self) -> str:
         if not self._settings.maps_command:
@@ -311,6 +321,15 @@ def not_started(error: OSError) -> JobFailed:
         "Look if model_command in the settings of the runner is right, and if the model is "
         "installed. Then start again.",
     )
+
+
+def has_observed(config: Path) -> bool:
+    """Whether the basin has observed discharge at the outlet. Without it the model refuses to
+    pack a run with observations."""
+    try:
+        return bool(json.loads(config.read_text(encoding="utf-8")).get("obs_discharge_file"))
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def read_results(file: Path) -> bytes:

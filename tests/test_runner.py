@@ -35,14 +35,14 @@ def run_one(settings: Settings, sleeps: list[float] | None = None) -> bool:
     return Runner(settings, Api(settings.api_url, TOKEN), sleep=sleep).run_next()
 
 
-def test_a_run_sends_results_without_observations(
+def test_a_run_sends_results_with_observations(
     settings: Settings, api: FakeApi, workspace: Path
 ) -> None:
-    write_config(workspace)
+    write_config(workspace, obs_discharge_file="Q.txt")
     api.add_job("basin/config.json")
     assert run_one(settings)
     assert api.tokens == {f"Bearer {TOKEN}"}
-    assert api.of("results") == [{"format": "rffm-results", "schema": 1, "observed": False}]
+    assert api.of("results") == [{"format": "rffm-results", "schema": 1, "observed": True}]
     assert api.of("failure") == []
     run, bundle = calls(workspace)
     assert run[:3] == ["run", str(workspace / "basin" / "config.json"), "--progress"]
@@ -50,16 +50,48 @@ def test_a_run_sends_results_without_observations(
     assert not run_one(settings)
 
 
-def test_only_the_local_settings_add_observations(
+def test_only_the_local_settings_decide_about_observations(
+    settings: Settings, api: FakeApi, workspace: Path
+) -> None:
+    write_config(workspace, obs_discharge_file="Q.txt")
+    private = replace(settings, private_basins=(workspace / "basin",))
+    for kept in (replace(settings, include_observed=False), private):
+        api.add_job("basin/config.json")
+        api.jobs[0]["include_observed"] = True  # the API has no say in this
+        run_one(kept)
+    assert [result["observed"] for result in api.of("results")] == [False, False]
+
+
+def test_a_basin_without_observations_still_runs(
     settings: Settings, api: FakeApi, workspace: Path
 ) -> None:
     write_config(workspace)
     api.add_job("basin/config.json")
-    api.jobs[0]["include_observed"] = True  # the API has no say in this
     run_one(settings)
+    assert [result["observed"] for result in api.of("results")] == [False]
+
+
+def test_observations_are_left_out_when_the_results_get_too_large(
+    settings: Settings, api: FakeApi, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    without = len(json.dumps({"format": "rffm-results", "schema": 1, "observed": False}))
+    monkeypatch.setattr(work, "MAX_RESULTS_BYTES", without)
+    write_config(workspace, obs_discharge_file="Q.txt", padding=100)
     api.add_job("basin/config.json")
-    run_one(replace(settings, include_observed=True))
-    assert [result["observed"] for result in api.of("results")] == [False, True]
+    run_one(settings)
+    assert [result["observed"] for result in api.of("results")] == [False]
+    assert api.of("failure") == []
+
+
+def test_monthly_values_of_a_private_basin_stay(
+    settings: Settings, api: FakeApi, workspace: Path
+) -> None:
+    write_config(workspace, leaks=True)
+    shared = replace(settings, share_monthly_values=True)
+    for chosen in (shared, replace(shared, private_basins=(workspace / "basin",))):
+        api.add_job("basin/config.json", "inspection", {"validation_suffix": None})
+        run_one(chosen)
+    assert [r["monthly"] is None for r in api.of("results")] == [False, True]
 
 
 @pytest.mark.parametrize(

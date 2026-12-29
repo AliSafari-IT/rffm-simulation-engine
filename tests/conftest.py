@@ -61,6 +61,8 @@ elif step == "inspect":
 elif not plan.get("no_results"):
     kind = "rffm-results" if step == "bundle" else "rffm-calibration"
     results = {"format": kind, "schema": 1, "observed": "--include-observed" in sys.argv}
+    if results["observed"] and "padding" in plan:
+        results["padding"] = "x" * plan["padding"]
     Path(sys.argv[sys.argv.index("-o") + 1]).write_text(json.dumps(results))
 """
 

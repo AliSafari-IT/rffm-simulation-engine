@@ -58,7 +58,7 @@ def check_calibration(results: dict, workspace: Path) -> None:
     assert (results["format"], results["schema"]) == ("rffm-calibration", 1)
     assert [run["name"] for run in results["runs"]] == ["reference", "calibrated"]
     assert results["settings"]["budget"] == OPTIONS["budget"]
-    assert "q_obs_m3s" not in results["results"]["discharge"]
+    assert len(results["results"]["discharge"]["q_obs_m3s"]) == 60
     assert str(workspace) not in json.dumps(results)
     folder = workspace / results["folder"]
     assert folder.parent == workspace / "synthetic" / "calibrations"
@@ -68,7 +68,7 @@ def check_calibration(results: dict, workspace: Path) -> None:
 def check_results(results: dict, workspace: Path) -> None:
     assert (results["format"], results["schema"]) == ("rffm-results", 1)
     assert len(results["discharge"]["q_m3s"]) == len(results["time"]) == 60
-    assert "q_obs_m3s" not in results["discharge"]
+    assert len(results["discharge"]["q_obs_m3s"]) == 60
     assert str(workspace) not in json.dumps(results)
 
 

@@ -38,9 +38,9 @@ def add(api: FakeApi, options: object = OPTIONS) -> None:
 def test_a_calibration_gets_its_options_and_a_folder_of_its_own(
     settings: Settings, api: FakeApi, workspace: Path
 ) -> None:
-    write_config(workspace)
+    write_config(workspace, obs_discharge_file="Q.txt")
     add(api)
-    run_one(replace(settings, workers=4))
+    run_one(replace(settings, workers=4, include_observed=False))
     name = f"{date.today().isoformat()}-job"
     folder = workspace / "basin" / "calibrations" / name
     calibrate, bundle = calls(workspace)
@@ -70,7 +70,7 @@ def test_a_calibration_gets_its_options_and_a_folder_of_its_own(
     # Another calibration, or another attempt, never touches the first one.
     (folder / "report.md").write_text("first")
     add(api, OPTIONS | {"distributed": True, "validation_suffix": None})
-    run_one(replace(settings, include_observed=True))
+    run_one(settings)
     assert api.of("results")[1]["folder"] == f"basin/calibrations/{name}-2"
     assert (folder / "report.md").read_text() == "first"
     calibrate, bundle = calls(workspace)[2:]

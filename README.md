@@ -163,9 +163,13 @@ It runs while you are signed in to the computer. `loginctl enable-linger` keeps 
 ### What the runner allows
 
 - It only runs the model, and only with a configuration inside the workspace folder. Links that lead out are refused.
-- Observed discharge stays on the computer unless you set `include_observed = true` in the settings file. The API
-  cannot change this. The scores are always sent. Monthly values stay on the computer unless you set
-  `share_monthly_values = true`.
+- Observed discharge is sent with the results, so that the charts show it beside the simulated flow. Set
+  `include_observed = false` in the settings file to keep it on the computer for all basins, or name single basins, for
+  example `private_basins = ["my-basin"]`. A folder covers everything in it. The scores are always sent. Before version
+  0.2.0 observed discharge was sent only with `include_observed = true`.
+- Monthly values stay on the computer unless you set `share_monthly_values = true`, and always for the basins in
+  `private_basins`.
+- The API cannot change these settings.
 - The names of the basins in the workspace are sent, unless you set `share_basin_list = false`.
 - Folder names are removed from log lines before they are sent.
 - It connects to an API on the internet only over HTTPS. The token gives access to nothing except your own runs, and

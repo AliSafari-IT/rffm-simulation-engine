@@ -64,6 +64,13 @@ catchment with `rffm-wetspa synthetic <workspace>/synthetic`, sign in as a model
 
 On Windows, use WSL.
 
+### Model runs
+
+A run that names its model (`run_model`) goes through the [common interface](docs/solver-interface.md). WetSpa is the only
+model so far. The runner checks the input data first, runs the model in a temporary folder, and keeps its files in a new
+folder `runs/<date>-<job id>` beside the settings file of the basin. You can delete old ones. The older `run_package`
+runs WetSpa directly and writes into the output folder that the settings file names.
+
 ### Calibrations
 
 A calibration started in RFFM runs `rffm-wetspa calibrate-basin` and can take hours. Other runs wait until it is

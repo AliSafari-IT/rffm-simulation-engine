@@ -36,7 +36,7 @@ class Job:
     attempt_id: str
     type: str
     config_path: str
-    # What the modeler chose for a calibration or an input check. Checked before use.
+    # What the modeler chose, or the run config of a model run. Checked before use.
     options: Any = None
 
 
@@ -70,8 +70,8 @@ class Api:
         data = self._send("POST", self._attempt(job, "heartbeat"), {"log": log} | (news or {}))
         return data if isinstance(data, dict) else {}
 
-    def send_failure(self, job: Job, error: str, log: list[str]) -> None:
-        body = {"error": error[:2000], "log": log}
+    def send_failure(self, job: Job, error: str, log: list[str], code: str | None = None) -> None:
+        body = {"error": error[:2000], "log": log} | ({"code": code} if code else {})
         self._send("POST", self._attempt(job, "failure"), body)
 
     def send_results(self, job: Job, content: bytes) -> None:

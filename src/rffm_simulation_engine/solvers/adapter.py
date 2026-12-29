@@ -14,7 +14,8 @@ class SolverAdapter(ABC):
     """One run of one model. A new run needs a new adapter.
 
     The methods are called in this order: ``prepare``, ``run``, ``status`` until the run has
-    ended, and ``collect_outputs`` when it succeeded. ``cancel`` may come at any time.
+    ended, and ``collect_outputs`` and ``pack_results`` when it succeeded. ``cancel`` may come at
+    any time.
     Problems are raised as ``SolverError``, except those of the running model, which ``status``
     returns.
     """
@@ -33,6 +34,10 @@ class SolverAdapter(ABC):
         self.config = config
         self.workspace = workspace
         self.folder = folder
+        self.on_wait: Callable[[RunStatus], None] = lambda status: None
+        """Called every few seconds by ``prepare`` and ``pack_results`` while they wait for a
+        program, so that the caller can tell that the run goes on. When it raises, the program is
+        stopped."""
 
     @abstractmethod
     def prepare(self) -> None:
@@ -57,6 +62,14 @@ class SolverAdapter(ABC):
     def collect_outputs(self) -> RunOutputs:
         """The files and values that the run made. Only after it succeeded."""
 
+    @abstractmethod
+    def pack_results(self, file: Path, observed: bool) -> None:
+        """Write the results file that the website opens. Only after the run succeeded.
+
+        It leaves this computer, so it names no folders. Measured values go into it only with
+        ``observed``, and when there are any.
+        """
+
 
 def execute(
     adapter: SolverAdapter,
@@ -66,9 +79,10 @@ def execute(
 ) -> RunOutputs:
     """Carry out a run from start to end, the same way for every model.
 
-    ``on_status`` hears how far the run is, also at its end. When it raises, for example
-    because the run was cancelled, the model is stopped and the exception goes on.
+    ``on_status`` hears how far the run is, from the preparation to its end. When it raises, for
+    example because the run was cancelled, the model is stopped and the exception goes on.
     """
+    adapter.on_wait = on_status
     try:
         adapter.prepare()
         adapter.run()

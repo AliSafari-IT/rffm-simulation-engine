@@ -25,6 +25,8 @@ from .mapsteps import FEATURE, ProjectReport, failed_step, find_project, step_ch
 from .privacy import PathRemover
 from .process import LOG_LINES, run_program
 from .progress import ProgressReport
+from .runs import FEATURES as MODELS
+from .runs import run_model
 from .settings import Settings, SettingsError
 
 POLL_SECONDS = 10
@@ -34,6 +36,7 @@ RETRY_SECONDS = 5
 HELP_SECONDS = 60
 MAX_WAIT_SECONDS = 300
 MAX_RESULTS_BYTES = 50 * 1024 * 1024
+JOB_TYPES = ("run_model", "run_package", "calibrate_basin", "inspection", "map_step")
 
 logger = logging.getLogger("rffm-runner")
 
@@ -102,7 +105,8 @@ class Runner:
 
     def run_next(self) -> bool:
         """Carry out one job. Returns False when none is waiting."""
-        job = self._api.take_next((FEATURE,) if self._settings.maps_command else ())
+        maps = (FEATURE,) if self._settings.maps_command else ()
+        job = self._api.take_next((*MODELS, *maps))
         if job is None:
             return False
         logger.info("Job %s: started (%s)", job.id, job.config_path)
@@ -118,7 +122,8 @@ class Runner:
                     error = clean(str(problem))
                     logger.warning("Job %s: failed. %s", job.id, error)
                     lines = [clean(line) for line in list(log)]
-                    self._deliver(lambda: self._api.send_failure(job, error, lines))
+                    code = getattr(problem, "code", None)
+                    self._deliver(lambda: self._api.send_failure(job, error, lines, code))
             except AttemptEnded as reason:
                 logger.info("Job %s: stopped. %s", job.id, reason)
         return True
@@ -126,10 +131,14 @@ class Runner:
     def _run_model(
         self, job: Job, temporary: Path, log: deque[str], clean: Callable[[str], str]
     ) -> bytes:
-        if job.type not in ("run_package", "calibrate_basin", "inspection", "map_step"):
+        if job.type not in JOB_TYPES:
             raise JobFailed(
-                "This runner only knows the job types run_package, calibrate_basin, inspection "
-                "and map_step."
+                f"This runner only knows the job types {', '.join(JOB_TYPES)}. Update the runner."
+            )
+        if job.type == "run_model":
+            limits = RUN_HEARTBEAT_SECONDS, MAX_RESULTS_BYTES
+            return read_results(
+                run_model(job, self._settings, self._api, temporary, log, clean, *limits)
             )
         results = temporary / "results.json"
         failure = temporary / "failure.json"

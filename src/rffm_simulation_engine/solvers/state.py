@@ -1,7 +1,7 @@
 """How far a run is, why it failed and what it made. Shared with rffm-backend-api."""
 
 from enum import StrEnum
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -111,6 +111,7 @@ class Progress(_Part):
     step: Annotated[str, Field(pattern=r"^[a-z0-9_]{1,30}$")] = Field(
         description="What the model does now. WetSpa: reading, simulation, writing"
     )
+    model: Literal["distributed", "semi"] | None = Field(None, description="Variant of WetSpa")
     done: Annotated[int, Field(ge=0, le=10_000_000)]
     total: Annotated[int, Field(ge=0, le=10_000_000)]
     seconds_left: Annotated[int, Field(ge=0, le=10_000_000)] | None = None

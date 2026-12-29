@@ -25,10 +25,12 @@ class JobFailed(Exception):
     """The job cannot be carried out. The text is sent to the API, so it names no folders.
 
     ``todo`` is what the user can do about it. The website shows it as a paragraph of its own.
+    ``code`` is the kind of the error for programs, one of ``ErrorCode``.
     """
 
-    def __init__(self, what: str, todo: str = "") -> None:
+    def __init__(self, what: str, todo: str = "", code: str | None = None) -> None:
         super().__init__("\n\n".join(filter(None, (what, todo))))
+        self.code = code
 
 
 def model_failure(step: str, code: int, file: Path, log: Iterable[str]) -> JobFailed:

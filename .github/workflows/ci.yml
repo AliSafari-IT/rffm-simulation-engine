@@ -54,7 +54,7 @@ jobs:
       - name: Run the synthetic catchment
         env:
           RFFM_WETSPA_BIN: ${{ github.workspace }}/build-core/wetspa
-        run: pytest tests/test_real_model.py tests/test_real_wetspa.py -v
+        run: pytest tests/test_real_model.py tests/test_real_wetspa.py tests/test_registry.py -v
 
   flood:
     name: From WetSpa to SFINCS

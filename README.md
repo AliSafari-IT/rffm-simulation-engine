@@ -227,7 +227,8 @@ flow of every step. It holds simulated flow only, and no folder names.
 
 `rffm_simulation_engine.solvers` describes a run of any model in one form, and says what each model has to provide so
 that the platform can start it, follow it, stop it and collect its results. See
-[docs/solver-interface.md](docs/solver-interface.md). WetSpa is the first model behind it. The runner does not
+[docs/solver-interface.md](docs/solver-interface.md). WetSpa is the first model behind it, and
+[docs/models.json](docs/models.json) lists the models for the model selector of the website. The runner does not
 use the interface yet: it still starts WetSpa in its own way.
 
 ## Getting started

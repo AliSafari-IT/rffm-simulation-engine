@@ -1,11 +1,12 @@
 """One interface for all models, so that the platform runs any of them in the same way.
 
 ``config`` holds what a run is, ``state`` how far it is and why it failed, and ``adapter`` what
-each model has to provide. See ``docs/solver-interface.md``.
+each model has to provide. ``registry`` lists the models. See ``docs/solver-interface.md``.
 """
 
 from .adapter import SolverAdapter, execute, inside
 from .config import RunConfig
+from .registry import MODELS, Model, ModelInfo, adapter_for, catalogue
 from .state import (
     ErrorCode,
     OutputFile,
@@ -19,7 +20,10 @@ from .state import (
 from .wetspa import WetSpaAdapter
 
 __all__ = [
+    "MODELS",
     "ErrorCode",
+    "Model",
+    "ModelInfo",
     "OutputFile",
     "Progress",
     "RunConfig",
@@ -30,6 +34,8 @@ __all__ = [
     "SolverAdapter",
     "SolverError",
     "WetSpaAdapter",
+    "adapter_for",
+    "catalogue",
     "execute",
     "inside",
 ]

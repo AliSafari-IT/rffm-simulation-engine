@@ -1,0 +1,385 @@
+{
+  "$defs": {
+    "Gauge": {
+      "additionalProperties": false,
+      "description": "A discharge gauge at the outlet of a subbasin (its stream link).",
+      "properties": {
+        "name": {
+          "pattern": "^[A-Za-z0-9_]{1,32}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "subbasin": {
+          "description": "Subbasin (link) id whose outlet the gauge is on",
+          "minimum": 1,
+          "title": "Subbasin",
+          "type": "integer"
+        },
+        "obs_file": {
+          "anyOf": [
+            {
+              "format": "path",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Observed discharge (m3/s), station table",
+          "title": "Obs File"
+        }
+      },
+      "required": [
+        "name",
+        "subbasin"
+      ],
+      "title": "Gauge",
+      "type": "object"
+    },
+    "MapRequest": {
+      "additionalProperties": false,
+      "description": "A spatial output: `variable` accumulated (or averaged, for moisture) over a period.",
+      "properties": {
+        "variable": {
+          "enum": [
+            "runoff",
+            "interflow",
+            "recharge",
+            "moisture",
+            "evapotranspiration"
+          ],
+          "title": "Variable",
+          "type": "string"
+        },
+        "start": {
+          "format": "date-time",
+          "title": "Start",
+          "type": "string"
+        },
+        "end": {
+          "format": "date-time",
+          "title": "End",
+          "type": "string"
+        }
+      },
+      "required": [
+        "variable",
+        "start",
+        "end"
+      ],
+      "title": "MapRequest",
+      "type": "object"
+    },
+    "Parameters": {
+      "additionalProperties": false,
+      "description": "Global WetSpa parameters (calibrated per catchment).\n\nThe defaults are the a-priori values for a daily step from\n:mod:`rffm_wetspa.parameters` (WetSpa docs: parameterization.md); for another step use\n``Parameters(**parameters.a_priori(dt_hours))``.",
+      "properties": {
+        "ki": {
+          "default": 1.0,
+          "description": "Interflow scaling factor (-)",
+          "exclusiveMinimum": 0,
+          "title": "Ki",
+          "type": "number"
+        },
+        "kg": {
+          "default": 0.01,
+          "description": "Groundwater recession coefficient (1/time step)",
+          "exclusiveMinimum": 0,
+          "title": "Kg",
+          "type": "number"
+        },
+        "k_ss": {
+          "default": 1.0,
+          "description": "Initial soil moisture as fraction of field capacity; < 0 uses moisture.asc",
+          "title": "K Ss",
+          "type": "number"
+        },
+        "k_ep": {
+          "default": 1.0,
+          "description": "PET correction (plant) coefficient (-)",
+          "exclusiveMinimum": 0,
+          "title": "K Ep",
+          "type": "number"
+        },
+        "g0": {
+          "default": 10.0,
+          "description": "Initial groundwater storage (mm)",
+          "minimum": 0,
+          "title": "G0",
+          "type": "number"
+        },
+        "g_max": {
+          "default": 400.0,
+          "description": "Maximum groundwater storage (mm)",
+          "exclusiveMinimum": 0,
+          "title": "G Max",
+          "type": "number"
+        },
+        "t0": {
+          "default": 0.0,
+          "description": "Snowmelt temperature threshold (degC)",
+          "title": "T0",
+          "type": "number"
+        },
+        "k_snow": {
+          "default": -1.0,
+          "description": "Degree-day coefficient (mm/degC/day); < 0 disables snow",
+          "title": "K Snow",
+          "type": "number"
+        },
+        "k_rain": {
+          "default": 0.0,
+          "description": "Rain-on-snow melt coefficient (1/degC/day); unused without snow",
+          "title": "K Rain",
+          "type": "number"
+        },
+        "k_run": {
+          "default": 1.0,
+          "description": "Runoff-coefficient exponent at low intensity (-)",
+          "exclusiveMinimum": 0,
+          "title": "K Run",
+          "type": "number"
+        },
+        "p_max": {
+          "default": 100.0,
+          "description": "Rainfall intensity where the exponent is 1 (mm/step)",
+          "exclusiveMinimum": 0,
+          "title": "P Max",
+          "type": "number"
+        },
+        "gws_exp": {
+          "default": 1.0,
+          "description": "Groundwater outflow exponent (1 = linear)",
+          "exclusiveMinimum": 0,
+          "title": "Gws Exp",
+          "type": "number"
+        },
+        "m7": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Antecedent runoff scheme: CPe threshold (mm)",
+          "title": "M7"
+        },
+        "m8": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Antecedent runoff scheme: rainfall-intensity scaling (mm/h)",
+          "title": "M8"
+        },
+        "cpe_reset_hours": {
+          "default": 24.0,
+          "description": "Antecedent runoff scheme: CPe is emptied after this many dry hours",
+          "exclusiveMinimum": 0,
+          "title": "Cpe Reset Hours",
+          "type": "number"
+        }
+      },
+      "title": "Parameters",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Everything needed for one WetSpa run.\n\nRelative paths are resolved against the directory of the configuration file when\nloaded with :meth:`load`.",
+  "properties": {
+    "title": {
+      "default": "wetspa",
+      "title": "Title",
+      "type": "string"
+    },
+    "grid_dir": {
+      "format": "path",
+      "title": "Grid Dir",
+      "type": "string"
+    },
+    "precip_file": {
+      "format": "path",
+      "title": "Precip File",
+      "type": "string"
+    },
+    "pet_file": {
+      "anyOf": [
+        {
+          "format": "path",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Pet File"
+    },
+    "temp_file": {
+      "anyOf": [
+        {
+          "format": "path",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Temp File"
+    },
+    "precip_grid_file": {
+      "anyOf": [
+        {
+          "format": "path",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Gridded precipitation (.bsq with .hdr), one band per row of precip_file, used instead of its values and thiessen_p",
+      "title": "Precip Grid File"
+    },
+    "pet_grid_file": {
+      "anyOf": [
+        {
+          "format": "path",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Gridded PET, instead of pet_file",
+      "title": "Pet Grid File"
+    },
+    "temp_grid_file": {
+      "anyOf": [
+        {
+          "format": "path",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Gridded temperature, instead of temp_file",
+      "title": "Temp Grid File"
+    },
+    "obs_discharge_file": {
+      "anyOf": [
+        {
+          "format": "path",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Obs Discharge File"
+    },
+    "output_dir": {
+      "default": "output",
+      "format": "path",
+      "title": "Output Dir",
+      "type": "string"
+    },
+    "dt_hours": {
+      "default": 24,
+      "minimum": 1,
+      "title": "Dt Hours",
+      "type": "integer"
+    },
+    "model": {
+      "default": "distributed",
+      "description": "distributed: every grid cell; semi: one lumped store per subbasin",
+      "enum": [
+        "distributed",
+        "semi"
+      ],
+      "title": "Model",
+      "type": "string"
+    },
+    "routing": {
+      "default": "river",
+      "enum": [
+        "outlet",
+        "river"
+      ],
+      "title": "Routing",
+      "type": "string"
+    },
+    "runoff_scheme": {
+      "default": "original",
+      "enum": [
+        "original",
+        "antecedent"
+      ],
+      "title": "Runoff Scheme",
+      "type": "string"
+    },
+    "drainage_exponent": {
+      "default": "table",
+      "enum": [
+        "table",
+        "brooks_corey"
+      ],
+      "title": "Drainage Exponent",
+      "type": "string"
+    },
+    "legacy_compat": {
+      "default": false,
+      "title": "Legacy Compat",
+      "type": "boolean"
+    },
+    "quiet": {
+      "default": false,
+      "title": "Quiet",
+      "type": "boolean"
+    },
+    "write_uh": {
+      "default": false,
+      "title": "Write Uh",
+      "type": "boolean"
+    },
+    "parameters": {
+      "$ref": "#/$defs/Parameters"
+    },
+    "maps": {
+      "items": {
+        "$ref": "#/$defs/MapRequest"
+      },
+      "title": "Maps",
+      "type": "array"
+    },
+    "gauges": {
+      "items": {
+        "$ref": "#/$defs/Gauge"
+      },
+      "title": "Gauges",
+      "type": "array"
+    }
+  },
+  "required": [
+    "grid_dir",
+    "precip_file"
+  ],
+  "title": "WetSpaConfig",
+  "type": "object"
+}

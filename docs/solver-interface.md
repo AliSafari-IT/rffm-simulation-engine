@@ -1,6 +1,6 @@
 # One interface for all models
 
-`rffm_simulation_engine.solvers` lets the platform run any model in the same way. It has three parts:
+`rffm_simulation_engine.solvers` lets the platform run any model in the same way. It has these parts:
 
 | Module | What it holds |
 |---|---|
@@ -8,6 +8,7 @@
 | `state` | the states of a run, its progress, its errors and its outputs |
 | `adapter` | `SolverAdapter`: what each model provides, and `execute`, which carries out a run |
 | `wetspa` | `WetSpaAdapter`: the first model behind the interface |
+| `registry` | `MODELS`: the models that the platform offers, each with its adapter |
 
 The flood models follow (#3). The runner still starts WetSpa in its own way until the API takes run configs, so nothing
 changes for its users.
@@ -55,10 +56,29 @@ One adapter object is one run. A model provides five methods:
 
 ```python
 config = RunConfig.model_validate_json(file.read_text())
-outputs = execute(adapters[config.solver](config, workspace, run_folder), on_status=tell_the_api)
+outputs = execute(adapter_for(config)(config, workspace, run_folder), on_status=tell_the_api)
 ```
 
 `tests/test_solvers.py` has the smallest complete adapter.
+
+## List of models
+
+[models.json](models.json) is the registry as a file, for the model selector of the website. The API serves a copy of it.
+Each model has:
+
+| Key | Meaning |
+|---|---|
+| `id` | the `solver` of a run config |
+| `name`, `description` | what the selector shows |
+| `type` | `hydrological` or `hydraulic` |
+| `version` | the version of the model that the schemas belong to. A computer can have another one installed |
+| `config_schema` | JSON Schema of the settings file of the model. For WetSpa: `WetSpaConfig.model_json_schema()` |
+| `options_schema` | JSON Schema of `options` in a run config: what a run can change |
+| `experimental` | settings and parameters that work, but that the website does not offer |
+
+To add a model, write its adapter and add an entry to `MODELS` in `registry.py`. After a change of an entry or of the
+settings of WetSpa, install the new `rffm-wetspa`, run `python tests/test_registry.py`, and copy `models.json` to the API.
+CI fails when the list differs from the newest WetSpa.
 
 ## WetSpa
 

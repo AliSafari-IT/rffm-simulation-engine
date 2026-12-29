@@ -9,9 +9,12 @@ from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from ..flood import missing_packages
+
 DEFAULT_PATH = Path("~/.config/rffm/runner.toml")
 MAX_WORKERS = 64
 MAPS_COMMAND = "rffm-maps"
+DOCKER = "docker"
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 
@@ -30,6 +33,10 @@ class Settings:
     # The program that prepares the maps (rffm-data-pipeline). Empty: it is not installed, and
     # this computer gets no map steps.
     maps_command: str = ""
+    # SFINCS, the flood model: "docker" for the image of Deltares, or the name or path of a program.
+    # Empty: this computer runs no flood model. The owner decides, because SFINCS has a license of
+    # its own.
+    sfincs_command: str = ""
     # On by default: the results hold the observed discharge, to compare it with the simulation.
     # When off, they hold only the scores.
     include_observed: bool = True
@@ -99,10 +106,25 @@ def load_settings(path: Path) -> Settings:
         raise SettingsError(f'Cannot find the map program "{settings.maps_command}".')
     return replace(
         settings,
+        sfincs_command=_sfincs_command(settings.sfincs_command),
         maps_command=str(Path(maps_command).absolute()) if maps_command else "",
         api_url=settings.api_url.rstrip("/"),
         model_command=str(Path(command).absolute()),
     )
+
+
+def _sfincs_command(name: str) -> str:
+    if not name:
+        return ""
+    command = shutil.which(Path(name).expanduser())
+    if command is None:
+        raise SettingsError(f'Cannot find the program of SFINCS "{name}".')
+    if missing := missing_packages():
+        raise SettingsError(
+            f'"sfincs_command" is set, but {", ".join(missing)} is missing. Install the runner '
+            "with its part for SFINCS, as its README describes."
+        )
+    return DOCKER if name == DOCKER else str(Path(command).absolute())
 
 
 def _private_basin(workspace: Path, name: str) -> Path:

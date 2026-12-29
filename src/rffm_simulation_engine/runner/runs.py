@@ -26,11 +26,15 @@ from .calibration import NotAllowed, new_output_folder
 from .failure import JobFailed
 from .settings import Settings
 
-# What the runner tells the API: for each model that it can run, one name.
-FEATURES = tuple(f"model_{name}" for name in MODELS)
 RUNS = "runs"
 
 logger = logging.getLogger("rffm-runner")
+
+
+def model_features(settings: Settings) -> tuple[str, ...]:
+    """What the runner tells the API: for each model that it can run, one name."""
+    able = (name for name in MODELS if name != "sfincs" or settings.sfincs_command)
+    return tuple(f"model_{name}" for name in able)
 
 
 def run_model(
@@ -101,8 +105,18 @@ def _config(job: Job) -> RunConfig:
 
 def _adapter(config: RunConfig, settings: Settings, folder: Path) -> SolverAdapter:
     folder.mkdir()
-    # The owner of the computer can name the program of WetSpa in the settings.
-    more = {"command": settings.model_command} if config.solver == "wetspa" else {}
+    # The owner of the computer names the programs in the settings.
+    more = {}
+    if config.solver == "wetspa":
+        more = {"command": settings.model_command}
+    elif config.solver == "sfincs":
+        if not settings.sfincs_command:
+            raise SolverError(
+                ErrorCode.SOLVER_MISSING,
+                "SFINCS is not switched on for this computer.",
+                "Set sfincs_command in the settings of the runner, as its README describes.",
+            )
+        more = {"command": settings.sfincs_command}
     return adapter_for(config)(config, settings.workspace, folder, **more)
 
 

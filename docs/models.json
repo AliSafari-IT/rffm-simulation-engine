@@ -491,6 +491,107 @@
         "m7",
         "m8"
       ]
+    },
+    {
+      "id": "sfincs",
+      "name": "SFINCS",
+      "type": "hydraulic",
+      "version": "2.5.0",
+      "description": "Turns river flow into a map of the flooded area and the water depth. It takes the flow from a run of WetSpa, and needs a flood model of the place.",
+      "config_schema": {
+        "title": "sfincs.inp",
+        "description": "A text file with a line `keyword = value` for each setting. The manual of SFINCS describes all keywords.",
+        "type": "object",
+        "properties": {
+          "mmax": {
+            "type": "integer",
+            "description": "Columns of the grid"
+          },
+          "nmax": {
+            "type": "integer",
+            "description": "Rows of the grid"
+          },
+          "dx": {
+            "type": "number",
+            "description": "Width of a cell (m)"
+          },
+          "dy": {
+            "type": "number",
+            "description": "Height of a cell (m)"
+          },
+          "x0": {
+            "type": "number",
+            "description": "Corner of the grid, east"
+          },
+          "y0": {
+            "type": "number",
+            "description": "Corner of the grid, north"
+          },
+          "epsg": {
+            "type": "integer",
+            "description": "Coordinate system"
+          },
+          "tstart": {
+            "type": "string",
+            "description": "Start of the run, such as 20040422 000000"
+          },
+          "tstop": {
+            "type": "string",
+            "description": "End of the run"
+          },
+          "mskfile": {
+            "type": "string",
+            "description": "Which cells are active"
+          }
+        },
+        "required": [
+          "mmax",
+          "nmax",
+          "dx",
+          "dy",
+          "epsg",
+          "tstart",
+          "tstop",
+          "mskfile"
+        ]
+      },
+      "options_schema": {
+        "additionalProperties": false,
+        "description": "What a run config can set in ``options``.",
+        "properties": {
+          "advection": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Take the momentum of the flowing water into account",
+            "title": "Advection"
+          },
+          "alpha": {
+            "anyOf": [
+              {
+                "maximum": 0.75,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Lower makes the time steps shorter and more stable",
+            "title": "Alpha"
+          }
+        },
+        "title": "SfincsOptions",
+        "type": "object"
+      },
+      "experimental": []
     }
   ]
 }

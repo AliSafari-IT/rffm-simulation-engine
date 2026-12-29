@@ -7,6 +7,7 @@ each model has to provide. ``registry`` lists the models. See ``docs/solver-inte
 from .adapter import SolverAdapter, execute, inside
 from .config import RunConfig
 from .registry import MODELS, Model, ModelInfo, adapter_for, catalogue
+from .sfincs import SfincsAdapter
 from .state import (
     ErrorCode,
     OutputFile,
@@ -31,6 +32,7 @@ __all__ = [
     "RunOutputs",
     "RunState",
     "RunStatus",
+    "SfincsAdapter",
     "SolverAdapter",
     "SolverError",
     "WetSpaAdapter",

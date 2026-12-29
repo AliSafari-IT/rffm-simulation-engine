@@ -89,6 +89,30 @@ The roughness of the woods matters most.
   this river. Where the woods are comes from ESA WorldCover 2021.
 - Flow and levels: USGS 07195430 (Siloam Springs), 07195495 (Lake Frances) and 07195500 (Watts).
 
+## From rainfall to a flood map
+
+`wetspa_model.py` makes the same model without a flow in it, for the common interface of the solvers. WetSpa then gives
+the flow, from the [Illinois River example](https://github.com/AliSafari-IT/rffm-wetspa/tree/main/testbasins/examples):
+
+```bash
+python wetspa_model.py --help
+```
+
+This was tried on the flood of April 2004, the largest in the record of the example. The same flood was also run with
+the measured flow at Siloam Springs, to see what the error of WetSpa does to the map:
+
+| Flow at Siloam Springs | Peak there, m³/s | Flooded area, km² | Deepest water, m | Level at Lake Frances, m | Level at Watts, m |
+|---|---|---|---|---|---|
+| WetSpa | 686 | 6.94 | 6.9 | 280.05 | 278.84 |
+| Measured | 1464 | 8.93 | 8.4 | 281.35 | 280.08 |
+
+- The chain works, but WetSpa's peak is 53 % too low here. The map then shows 22 % less flooded area, and levels that
+  are 1.2 to 1.3 m lower. So these maps are not forecasts, and they err to the unsafe side.
+- The total water is only 5 % less with WetSpa. The error is in the height of the peak.
+- With the measured flow, SFINCS gives a peak of 1312 m³/s at Watts. The hourly record there says 981. The reason is not
+  known, and levels were not measured in the tables of the example. So this flood does not test SFINCS itself.
+- The ground is from 2015 and 2018, not from 2004. The area includes the river itself.
+
 ## Limits
 
 - Two floods, one short stretch. Both floods were used to judge the woods, so a final test needs a third.

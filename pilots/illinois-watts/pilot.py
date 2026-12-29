@@ -164,7 +164,10 @@ def subgrid(folder: Path, bed: np.ndarray, rough: np.ndarray, options: argparse.
         file.write("sbgfile = sfincs.sbg.nc\n")
 
 
-def build(data: Path, folder: Path, options: argparse.Namespace) -> None:
+def make_model(
+    data: Path, folder: Path, options: argparse.Namespace, start: datetime, stop: datetime
+) -> list[tuple[float, float]]:
+    """A SFINCS model without river inflow. Returns the cells where the river enters it."""
     ground, cover = np.load(data / "ground.npy"), np.load(data / "cover.npy")
     size = options.cell
     water = river(ground)
@@ -207,7 +210,6 @@ def build(data: Path, folder: Path, options: argparse.Namespace) -> None:
     (folder / "sfincs.obs").write_text("".join(lines))
     lines = [f"{px} {py}\n" for px, py in SECTION]
     (folder / "sfincs.crs").write_text("watts\n2 2\n" + "".join(lines))
-    start, stop = FLOODS[options.flood]
     settings = {
         "mmax": columns,
         "nmax": rows,
@@ -242,11 +244,14 @@ def build(data: Path, folder: Path, options: argparse.Namespace) -> None:
 
     near = np.argwhere(wet & (np.hypot(x - INFLOW[0], y[:, None] - INFLOW[1]) < 60))
     cells = [(float(x[c]), float(y[r])) for r, c in near]
+    print(f"{len(order)} cells of {size} m, the river enters over {len(cells)} cells")
+    return cells
+
+
+def build(data: Path, folder: Path, options: argparse.Namespace) -> None:
+    cells = make_model(data, folder, options, *FLOODS[options.flood])
     written = write(make_inflow(data, options.flood, cells, options.side_streams), folder)
-    print(
-        f"{len(order)} cells of {size} m, inflow over {len(cells)} cells, "
-        f"{sum(written.volumes_m3.values()) / 1e6:.1f} million m3"
-    )
+    print(f"{sum(written.volumes_m3.values()) / 1e6:.1f} million m3 of water")
 
 
 def run(folder: Path, threads: int) -> None:
@@ -289,11 +294,7 @@ def judge(data: Path, folder: Path, flood: str) -> dict:
     return scores
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("data", type=Path, help="folder that fetch.py filled")
-    parser.add_argument("folder", type=Path, help="new folder for this run")
-    parser.add_argument("--flood", choices=FLOODS, default="2022-05")
+def add_model_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--cell", type=int, default=20, help="m, an even number")
     parser.add_argument("--bed-depth", type=float, default=0.9, help="m below the mapped water")
     parser.add_argument("--channel", type=float, default=0.035, help="Manning's n of the river")
@@ -301,6 +302,14 @@ def main() -> None:
     parser.add_argument("--trees", type=float, default=0.16, help="Manning's n")
     parser.add_argument("--slope", type=float, default=0.0008, help="at the downstream edge")
     parser.add_argument("--one-height", action="store_true", help="no detail inside the cells")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("data", type=Path, help="folder that fetch.py filled")
+    parser.add_argument("folder", type=Path, help="new folder for this run")
+    parser.add_argument("--flood", choices=FLOODS, default="2022-05")
+    add_model_options(parser)
     parser.add_argument("--side-streams", action="store_true", help="add 11 %% flow, by area")
     parser.add_argument("--threads", type=int, default=os.cpu_count())
     options = parser.parse_args()

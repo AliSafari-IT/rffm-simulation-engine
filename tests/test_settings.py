@@ -63,6 +63,7 @@ def test_the_example_file_has_only_known_settings() -> None:
         ('private_basins = [".."]', "not in the workspace"),
         ("share_monthly_values = 1", "true or false"),
         ("api_url = 5", "must be text"),
+        ('sfincs_command = "no-such-program"', "Cannot find the program of SFINCS"),
         ('workers = "4"', "a whole number"),
         ("workers = true", "a whole number"),
         ("workers = 0", "from 1 to"),

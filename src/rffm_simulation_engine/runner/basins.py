@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .api import Api, ApiRefused, ApiUnavailable
+from .floods import find_floods
 from .privacy import PathRemover
 from .settings import Settings
 
@@ -112,10 +113,12 @@ def find_basins(settings: Settings) -> dict:
     clean = PathRemover(settings.workspace)
     entries = [_entry(item, clean) for item in data["settings"]]
     usable = [entry for entry in entries if entry]
-    return {
+    found = {
         "settings": usable[:MAX_ENTRIES],
         "truncated": data.get("truncated") is True or len(usable) > MAX_ENTRIES,
     }
+    # An older API leaves these out.
+    return found | find_floods(settings.workspace, clean) if settings.sfincs_command else found
 
 
 def _entry(item: Any, clean: Callable[[str], str]) -> dict | None:

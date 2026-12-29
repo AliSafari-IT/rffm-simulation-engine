@@ -79,6 +79,11 @@ class Reservoir(SolverAdapter):
         file = OutputFile(name="discharge", type="series", path="q.csv", media_type="text/csv")
         return RunOutputs(files=[file])
 
+    def pack_results(self, file, observed):
+        flow = (self.folder / "q.csv").read_text().split()
+        results = {"format": "rffm-results", "schema": 1, "flow": flow, "observed": observed}
+        file.write_text(json.dumps(results))
+
 
 def config(**changes) -> RunConfig:
     data = {

@@ -22,6 +22,7 @@ from rffm_simulation_engine.runner.api import Api
 from rffm_simulation_engine.runner.basins import find_basins
 from rffm_simulation_engine.runner.settings import Settings
 from rffm_simulation_engine.runner.work import Runner
+from rffm_simulation_engine.solvers import wetspa
 
 MODEL = shutil.which("rffm-wetspa")
 API_URL = os.environ.get("RFFM_TEST_API_URL")
@@ -82,6 +83,42 @@ def test_synthetic_catchment(
     assert api.of("failure") == []
     check_results(api.of("results")[0], synthetic)
     assert api.of("heartbeat")[-1]["progress"]["step"] == "writing"
+
+
+def run_config(**changes) -> dict:
+    config = {"format": "rffm-run", "schema": 1, "solver": "wetspa", "title": "Trial"}
+    return config | {"domain": {"path": "synthetic/config.json"}} | changes
+
+
+def test_a_run_config_of_the_synthetic_catchment(
+    synthetic: Path, api: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(work, "RUN_HEARTBEAT_SECONDS", 0.05)
+    monkeypatch.setattr(wetspa, "WAIT_SECONDS", 0.05)
+    settings = Settings(workspace=synthetic, token=TOKEN, api_url=api.url, model_command=MODEL)
+    private = replace(settings, private_basins=(synthetic / "synthetic",))
+    for chosen in (settings, private):
+        api.add_job("synthetic/config.json", "run_model", run_config())
+        assert Runner(chosen, Api(api.url, TOKEN)).run_next()
+    assert api.of("failure") == []
+    shared, kept = api.of("results")
+    check_results(shared, synthetic)
+    assert shared["basin"]["name"] == "Trial"
+    assert "q_obs_m3s" not in kept["discharge"]
+    steps = [b["progress"]["step"] for b in api.of("heartbeat") if "progress" in b]
+    assert (steps[0], steps[-1]) == ("reading", "writing")
+    assert len(list((synthetic / "synthetic/runs").glob("*/discharge.csv"))) == 2
+    # The kept files are not taken for a basin.
+    assert len(find_basins(settings)["settings"]) == 1
+
+
+def test_a_run_config_that_wetspa_cannot_do(synthetic: Path, api: FakeApi) -> None:
+    settings = Settings(workspace=synthetic, token=TOKEN, api_url=api.url, model_command=MODEL)
+    api.add_job("x", "run_model", run_config(options={"parameters": {"nonsense": 1}}))
+    assert Runner(settings, Api(api.url, TOKEN)).run_next()
+    [failure] = api.of("failure")
+    assert failure["code"] == "invalid_config"
+    assert str(synthetic) not in json.dumps(failure)
 
 
 def test_calibration_of_the_synthetic_catchment(
@@ -145,7 +182,7 @@ def test_a_check_and_a_calibration_from_it(synthetic: Path, api: FakeApi) -> Non
 
 
 @pytest.mark.skipif(not API_URL, reason="needs RFFM_TEST_API_URL")
-@pytest.mark.parametrize("job_type", ["run_package", "calibrate_basin", "inspection"])
+@pytest.mark.parametrize("job_type", ["run_model", "run_package", "calibrate_basin", "inspection"])
 def test_synthetic_catchment_through_the_real_api(synthetic: Path, job_type: str) -> None:
     token = os.environ["RFFM_TEST_TOKEN"]
     headers = {
@@ -161,6 +198,8 @@ def test_synthetic_catchment_through_the_real_api(synthetic: Path, job_type: str
             return json.load(response)
 
     body = {"type": job_type, "config_path": "synthetic/config.json"}
+    if job_type == "run_model":
+        body = {"type": job_type, "config": run_config()}
     if job_type == "calibrate_basin":
         body["options"] = OPTIONS | {"seed": 3}
     job = call("/api/jobs", body)
@@ -173,4 +212,4 @@ def test_synthetic_catchment_through_the_real_api(synthetic: Path, job_type: str
     if job_type == "inspection":
         assert results["format"] == "rffm-inspection"
     else:
-        (check_results if job_type == "run_package" else check_calibration)(results, synthetic)
+        (check_results if job_type.startswith("run_") else check_calibration)(results, synthetic)

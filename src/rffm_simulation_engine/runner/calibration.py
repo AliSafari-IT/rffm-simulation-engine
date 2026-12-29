@@ -145,14 +145,16 @@ def suffix_arguments(options: Any) -> list[str]:
     return [f"--validation-suffix={value}"]
 
 
-def new_output_folder(basin: Path, workspace: Path, job_id: str) -> Path:
+def new_output_folder(
+    basin: Path, workspace: Path, job_id: str, kind: str = "calibrations"
+) -> Path:
     """A folder of its own for each attempt, beside the settings file of the basin."""
     if not re.fullmatch(r"[A-Za-z0-9-]{1,64}", job_id):
         raise NotAllowed("The id of the job has a wrong form.")
-    parent = basin / "calibrations"
+    parent = basin / kind
     parent.mkdir(exist_ok=True)
     if not parent.resolve().is_relative_to(workspace.resolve()):
-        raise NotAllowed('The folder "calibrations" leads out of the workspace folder.')
+        raise NotAllowed(f'The folder "{kind}" leads out of the workspace folder.')
     name = f"{date.today().isoformat()}-{job_id}"
     number = 1
     while True:

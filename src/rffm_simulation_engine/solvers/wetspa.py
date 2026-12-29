@@ -8,6 +8,7 @@ import json
 import math
 import re
 import subprocess
+import time
 from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -16,7 +17,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, ValidationError
 
 from ..flood.inflow import FloodError, from_wetspa
-from ..runner.failure import ENV_FILE, failure_texts
+from ..runner.failure import ENV_FILE, STEPS, failure_texts
 from ..runner.privacy import PathRemover
 from ..runner.process import LOG_LINES, Program
 from ..runner.progress import ProgressReport
@@ -37,6 +38,7 @@ SETTINGS = "wetspa.json"
 OUTPUT = "output"
 INFLOW = "inflow.json"
 CHECK_SECONDS = 1800
+WAIT_SECONDS = 10
 
 # Each table, and the grid that WetSpa uses instead of its values when the settings name one.
 TABLES = {
@@ -183,13 +185,8 @@ class WetSpaAdapter(SolverAdapter):
     def _inspect(self) -> dict[str, Any]:
         """The input check of WetSpa. It reads all tables and maps, and runs no model."""
         file = self.folder / "inspection.json"
-        self._start("inspect", "-o", str(file))
-        code = self._program.wait(CHECK_SECONDS)
-        if code is None:
-            self._program.stop()
-            raise SolverError(ErrorCode.TIMEOUT, "The check of the input data took too long.")
-        if code:
-            raise self._why("inspect", code)
+        reading = Progress(step="reading", done=0, total=100)
+        self._carry_out("inspect", "-o", str(file), progress=reading)
         self._program = None  # from here on it is the model run
         report = _read_json(file)
         try:
@@ -262,6 +259,26 @@ class WetSpaAdapter(SolverAdapter):
         if self._end is None:
             self._start("run", "--progress", str(self._progress.file))
 
+    def _carry_out(self, step: str, *arguments: str, progress: Progress | None) -> None:
+        """Start a short step and wait for its end. ``progress`` is what to tell meanwhile."""
+        self._start(step, *arguments)
+        end = time.monotonic() + CHECK_SECONDS
+        try:
+            while (code := self._program.wait(WAIT_SECONDS)) is None:
+                if time.monotonic() > end:
+                    raise SolverError(
+                        ErrorCode.TIMEOUT,
+                        f"The program took too long for {STEPS[step]}.",
+                        "Look if the computer is busy with something else, then start again.",
+                    )
+                log = list(self._log)
+                self.on_wait(RunStatus(state=RunState.RUNNING, progress=progress, log=log))
+        except BaseException:
+            self._program.stop()
+            raise
+        if code:
+            raise self._why(step, code)
+
     def _start(self, step: str, *arguments: str) -> None:
         # Absolute, because the program runs in the run folder.
         settings = str((self.folder / SETTINGS).resolve())
@@ -311,6 +328,7 @@ class WetSpaAdapter(SolverAdapter):
             return None
         return Progress(
             step=data["step"],
+            model=data.get("model"),
             done=min(data["done"], data["total"]),
             total=data["total"],
             seconds_left=data.get("seconds_left"),
@@ -375,6 +393,17 @@ class WetSpaAdapter(SolverAdapter):
             ) from None
         return OutputFile(name="inflow", type="inflow", path=INFLOW, media_type="application/json")
 
+    def pack_results(self, file: Path, observed: bool) -> None:
+        more = ["--include-observed"] if observed and self._has_observed() else []
+        last = self._end.progress if self._end else None
+        self._carry_out("bundle", "-o", str(file), *more, progress=last)
+        if not file.is_file():
+            raise _damaged("results file")
+
+    def _has_observed(self) -> bool:
+        with (self.folder / OUTPUT / "discharge.csv").open(encoding="utf-8") as file:
+            return "q_obs_m3s" in file.readline()
+
     def _summary(self, output: Path, run: dict[str, Any]) -> dict[str, float | int | str | None]:
         names = ("version", "variant", "time_steps", "dt_hours", "runtime_seconds")
         summary = {name: run.get(name) for name in names}
@@ -392,9 +421,8 @@ class WetSpaAdapter(SolverAdapter):
 
     def _scores(self, discharge: Path) -> dict[str, float]:
         """How well the flow at the outlet fits the measured flow, when there is any."""
-        with discharge.open(encoding="utf-8") as file:
-            if "q_obs_m3s" not in file.readline():
-                return {}
+        if not self._has_observed():
+            return {}
         try:
             answer = subprocess.run(
                 [self._command, "evaluate", str(discharge.resolve())],

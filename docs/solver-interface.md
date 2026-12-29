@@ -10,8 +10,8 @@
 | `wetspa` | `WetSpaAdapter`: the first model behind the interface |
 | `registry` | `MODELS`: the models that the platform offers, each with its adapter |
 
-The flood models follow (#3). The runner still starts WetSpa in its own way until the API takes run configs, so nothing
-changes for its users.
+The flood models follow (#3). The runner carries out a job of the type `run_model` through this interface. It still knows
+the older `run_package`, which starts WetSpa directly.
 
 ## Run config
 
@@ -42,7 +42,7 @@ Rules:
 
 ## Adapter
 
-One adapter object is one run. A model provides five methods:
+One adapter object is one run. A model provides six methods:
 
 | Method | What it does |
 |---|---|
@@ -51,8 +51,13 @@ One adapter object is one run. A model provides five methods:
 | `status()` | returns the state, the progress and the last log lines |
 | `cancel()` | stops the model and everything it started |
 | `collect_outputs()` | lists the files and single values that the run made |
+| `pack_results()` | writes the results file that the website opens, with measured values only when asked |
 
-`cancel()` is not in the original list of the issue. Without it nobody could stop a run without knowing the model.
+`cancel()` and `pack_results()` are not in the original list of the issue. Without them, nobody could stop a run or show
+its results without knowing the model.
+
+`prepare()` and `pack_results()` can take a while. They call `on_wait` every few seconds, so that the API hears that the
+run goes on, and so that the person can cancel it.
 
 ```python
 config = RunConfig.model_validate_json(file.read_text())
@@ -98,14 +103,14 @@ together. The folder of the basin is only read.
 | `options` | `model`, `routing`, `runoff_scheme`, `drainage_exponent`, `parameters` (each replaces that of the basin) and `inflow_gauges` |
 
 - `prepare()` carries out the input check of WetSpa (`rffm-wetspa inspect`), which reads all tables and maps. For
-  11 years of hourly values it takes about 20 seconds, and `on_status` hears nothing in that time. An error in the
-  tables or maps stops the run, except what only a calibration needs.
-- A run with impossible flow, more water than fell as rain, fails with `unstable`. The runner lets such a run succeed
-  with a warning.
+  11 years of hourly values it takes about 20 seconds, and `on_status` hears the step `reading` in that time. An error
+  in the tables or maps stops the run, except what only a calibration needs.
+- A run with impossible flow, more water than fell as rain, fails with `unstable`. A `run_package` job succeeds with a
+  warning instead.
 - With `inflow_gauges` the run also makes `inflow.json`, the [inflow file](../README.md#from-wetspa-to-a-flood-model)
   for the boundary of a flood model. Copy it into the workspace and name it in a boundary of the type `inflow_file`.
-- The outputs hold the measured flow when the basin has it. Whoever sends them away has to respect `include_observed`
-  and `private_basins` of the runner.
+- The outputs hold the measured flow when the basin has it. The runner puts it into the results file only when
+  `include_observed` and `private_basins` allow it, also for every file under `inputs`.
 - `summary` has the highest and mean flow at the outlet, and with measured flow the scores `nse`, `kge`, `pbias` and
   `am`.
 
@@ -147,11 +152,11 @@ raise it as `SolverError`. `RunError.text` puts both texts together as the API s
 
 `may_pass` tells whether starting the same run again can help: only for `out_of_memory`, `disk_full` and `lost`.
 
-## What the API has to do
+## The runner and the API
 
-The states, the path rules, the length of an error and the names in the progress already fit rffm-backend-api. These
-parts are new for it, and belong to its issues #1, #2 and #6:
+The API takes a run config as a job of the type `run_model`, and stores the error code beside the text. For each model
+that a runner has, it names a feature such as `model_wetspa` when it asks for work. The API gives a run only to a runner
+that names its model, so an older runner never gets one that it does not know.
 
-- take a run config, and check it against the JSON Schema;
-- store the error code beside the text;
-- accept other names of a progress `step` than those of WetSpa.
+The run happens in a temporary folder. At the end the runner copies the files of the model and `run-config.json` to a new
+folder `runs/<date>-<job id>` beside the settings file of the basin.

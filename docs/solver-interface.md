@@ -7,9 +7,10 @@
 | `config` | `RunConfig`: what a run is |
 | `state` | the states of a run, its progress, its errors and its outputs |
 | `adapter` | `SolverAdapter`: what each model provides, and `execute`, which carries out a run |
+| `wetspa` | `WetSpaAdapter`: the first model behind the interface |
 
-No model has an adapter yet. WetSpa comes first (#6), then the flood models (#3). Until then the runner starts WetSpa in
-its own way, and nothing changes for its users.
+The flood models follow (#3). The runner still starts WetSpa in its own way until the API takes run configs, so nothing
+changes for its users.
 
 ## Run config
 
@@ -58,6 +59,35 @@ outputs = execute(adapters[config.solver](config, workspace, run_folder), on_sta
 ```
 
 `tests/test_solvers.py` has the smallest complete adapter.
+
+## WetSpa
+
+`WetSpaAdapter` runs the program `rffm-wetspa` of the computer, which has to be installed as for the runner. It writes a
+settings file into the run folder that starts from the one of the basin (`extends`), so WetSpa itself puts the two
+together. The folder of the basin is only read.
+
+| Part of the run config | For WetSpa |
+|---|---|
+| `domain.path` | the settings file of the basin |
+| `domain.crs` | only needed for an inflow file |
+| `inputs` | `precip_file`, `pet_file`, `temp_file`, `precip_grid_file`, `pet_grid_file`, `temp_grid_file`, `obs_discharge_file`, `grid_dir`. A new table is also used when the basin had a grid for it |
+| `boundaries` | none: refused |
+| `time` | only the whole period of the tables, because WetSpa cannot run a part of it. Another period is refused |
+| `outputs`, `series` | `discharge`. The files always hold the outlet and all gauges |
+| `outputs`, `map` | the sum of `runoff`, `interflow`, `recharge` or `evapotranspiration`, and the mean of `moisture`. Without `outputs`, the maps in the settings of the basin are made |
+| `options` | `model`, `routing`, `runoff_scheme`, `drainage_exponent`, `parameters` (each replaces that of the basin) and `inflow_gauges` |
+
+- `prepare()` carries out the input check of WetSpa (`rffm-wetspa inspect`), which reads all tables and maps. For
+  11 years of hourly values it takes about 20 seconds, and `on_status` hears nothing in that time. An error in the
+  tables or maps stops the run, except what only a calibration needs.
+- A run with impossible flow, more water than fell as rain, fails with `unstable`. The runner lets such a run succeed
+  with a warning.
+- With `inflow_gauges` the run also makes `inflow.json`, the [inflow file](../README.md#from-wetspa-to-a-flood-model)
+  for the boundary of a flood model. Copy it into the workspace and name it in a boundary of the type `inflow_file`.
+- The outputs hold the measured flow when the basin has it. Whoever sends them away has to respect `include_observed`
+  and `private_basins` of the runner.
+- `summary` has the highest and mean flow at the outlet, and with measured flow the scores `nse`, `kge`, `pbias` and
+  `am`.
 
 ## States
 

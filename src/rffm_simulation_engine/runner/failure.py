@@ -33,17 +33,22 @@ class JobFailed(Exception):
 
 def model_failure(step: str, code: int, file: Path, log: Iterable[str]) -> JobFailed:
     """Why this step of the model ended with an error."""
+    return JobFailed(*failure_texts(step, code, file, log))
+
+
+def failure_texts(step: str, code: int, file: Path, log: Iterable[str]) -> tuple[str, str]:
+    """What went wrong in this step of the model, and what the user can do about it."""
     doing = STEPS.get(step, step)
     if told := _read(file):
-        return JobFailed(*told)
+        return told
     if code == -9:
-        return JobFailed(
+        return (
             f"The computer stopped {doing}. This usually happens when the memory is full.",
             "Close other programs, or set a lower number of workers in the settings of the "
             "runner. Then start again.",
         )
     if code < 0:
-        return JobFailed(
+        return (
             f"Something on the computer stopped {doing} (signal {-code}).",
             "Start it again. If it happens again, send the technical log to the people who "
             "maintain RFFM.",
@@ -52,8 +57,8 @@ def model_failure(step: str, code: int, file: Path, log: Iterable[str]) -> JobFa
     lines = [line for line in log if line.startswith(_ERROR)]
     if lines:
         text = lines[-1].removeprefix(_ERROR)[:MAX_LENGTH]
-        return JobFailed(f"The model stopped during {doing}: {text}", _READ_LOG)
-    return JobFailed(
+        return (f"The model stopped during {doing}: {text}", _READ_LOG)
+    return (
         f"The program stopped during {doing}, and did not say why (exit code {code}).",
         "The technical log may tell more. If you cannot find the cause there, send the log to "
         "the people who maintain RFFM.",

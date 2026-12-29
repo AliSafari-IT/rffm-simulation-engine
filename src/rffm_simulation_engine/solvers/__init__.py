@@ -16,6 +16,7 @@ from .state import (
     RunStatus,
     SolverError,
 )
+from .wetspa import WetSpaAdapter
 
 __all__ = [
     "ErrorCode",
@@ -28,6 +29,7 @@ __all__ = [
     "RunStatus",
     "SolverAdapter",
     "SolverError",
+    "WetSpaAdapter",
     "execute",
     "inside",
 ]

@@ -227,7 +227,8 @@ flow of every step. It holds simulated flow only, and no folder names.
 
 `rffm_simulation_engine.solvers` describes a run of any model in one form, and says what each model has to provide so
 that the platform can start it, follow it, stop it and collect its results. See
-[docs/solver-interface.md](docs/solver-interface.md). No model uses it yet.
+[docs/solver-interface.md](docs/solver-interface.md). WetSpa is the first model behind it. The runner does not
+use the interface yet: it still starts WetSpa in its own way.
 
 ## Getting started
 
@@ -237,9 +238,9 @@ pip install -e ".[dev]"
 ruff check . && pytest
 ```
 
-The tests use a stand-in for the model and the API. To also run the synthetic catchment, install `rffm-wetspa` and set
-`RFFM_WETSPA_BIN`. To send that run through a real API, see the top of `tests/test_real_model.py`. To run WetSpa and
-SFINCS after each other, see the top of `tests/test_real_flood.py`.
+The tests use a stand-in for the model and the API. To also run the synthetic catchment, through the runner and through
+the common interface, install `rffm-wetspa` and set `RFFM_WETSPA_BIN`. To send that run through a real API, see the top
+of `tests/test_real_model.py`. To run WetSpa and SFINCS after each other, see the top of `tests/test_real_flood.py`.
 
 Solver binaries are installed separately and are never committed.
 

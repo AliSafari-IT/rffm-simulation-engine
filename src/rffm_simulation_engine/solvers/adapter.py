@@ -81,8 +81,10 @@ def execute(
 
     ``on_status`` hears how far the run is, from the preparation to its end. When it raises, for
     example because the run was cancelled, the model is stopped and the exception goes on.
+    ``every`` is the longest time in seconds between two looks at the model.
     """
     adapter.on_wait = on_status
+    wait = min(1.0, every)  # so that a short run does not seem to take long
     try:
         adapter.prepare()
         adapter.run()
@@ -91,7 +93,8 @@ def execute(
             on_status(status)
             if status.state.ended:
                 break
-            sleep(every)
+            sleep(wait)
+            wait = min(wait * 2, every)
     except BaseException:
         adapter.cancel()
         raise

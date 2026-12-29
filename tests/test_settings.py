@@ -24,11 +24,21 @@ def test_defaults(tmp_path: Path, model: Path, workspace: Path) -> None:
     settings = load_settings(write(tmp_path, model, workspace))
     assert settings.workspace == workspace
     assert settings.api_url == "http://localhost:8000"
-    assert settings.include_observed is False
+    assert settings.include_observed is True
+    assert settings.private_basins == ()
     assert settings.share_monthly_values is False
     assert settings.workers == 1
     assert settings.token == TOKEN
     assert TOKEN not in repr(settings)
+
+
+def test_private_basins(tmp_path: Path, model: Path, workspace: Path) -> None:
+    (workspace / "other").mkdir()
+    settings = load_settings(write(tmp_path, model, workspace, 'private_basins = ["basin"]'))
+    assert settings.is_private(workspace / "basin" / "calibrations" / "1" / "calibrated.json")
+    assert not settings.is_private(workspace / "other" / "config.json")
+    (workspace / "link").symlink_to(workspace / "basin")
+    assert settings.is_private(workspace / "link" / "config.json")
 
 
 def test_the_example_file_has_only_known_settings() -> None:
@@ -46,6 +56,11 @@ def test_the_example_file_has_only_known_settings() -> None:
         ('api_url = "http://localhost@example.com"', "must look like"),
         ('api_url = "nonsense"', "must look like"),
         ('include_observed = "no"', "true or false"),
+        ('private_basins = "basin"', "a list of folders"),
+        ("private_basins = [1]", "a list of folders"),
+        ('private_basins = ["basn"]', '"basn", which is not in the workspace'),
+        ('private_basins = [""]', "not in the workspace"),
+        ('private_basins = [".."]', "not in the workspace"),
         ("share_monthly_values = 1", "true or false"),
         ("api_url = 5", "must be text"),
         ('workers = "4"', "a whole number"),

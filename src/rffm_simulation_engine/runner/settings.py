@@ -30,8 +30,12 @@ class Settings:
     # The program that prepares the maps (rffm-data-pipeline). Empty: it is not installed, and
     # this computer gets no map steps.
     maps_command: str = ""
-    # Off by default: the results then hold the scores but not the observed discharge itself.
-    include_observed: bool = False
+    # On by default: the results hold the observed discharge, to compare it with the simulation.
+    # When off, they hold only the scores.
+    include_observed: bool = True
+    # Folders or settings files in the workspace whose measured flow and monthly values are never
+    # sent, whatever the other settings say. Full paths, with links followed.
+    private_basins: tuple[Path, ...] = ()
     # Off by default: an input check then sends no measured values. When on, it sends the monthly
     # rainfall, evaporation and flow for the charts.
     share_monthly_values: bool = False
@@ -40,6 +44,11 @@ class Settings:
     share_basin_list: bool = True
     # Model runs at the same time during a calibration.
     workers: int = 1
+
+    def is_private(self, config: Path) -> bool:
+        """Whether the measured values of this settings file stay on this computer."""
+        config = config.resolve()
+        return any(config.is_relative_to(basin) for basin in self.private_basins)
 
 
 def load_settings(path: Path) -> Settings:
@@ -56,6 +65,10 @@ def load_settings(path: Path) -> Settings:
     for key, value in data.items():
         if key not in types:
             raise SettingsError(f'Unknown setting "{key}". Known: {", ".join(types)}.')
+        if key == "private_basins":
+            if type(value) is not list or not all(type(item) is str for item in value):
+                raise SettingsError('"private_basins" must be a list of folders: ["my-basin"].')
+            continue
         kind = types[key] if types[key] in (bool, int) else str
         if type(value) is not kind:
             names = {bool: "true or false", int: "a whole number", str: "text"}
@@ -71,8 +84,11 @@ def load_settings(path: Path) -> Settings:
     if not workspace.is_dir():
         raise SettingsError(f"The workspace folder {workspace} does not exist.")
 
+    workspace = workspace.resolve()
+    private = tuple(_private_basin(workspace, name) for name in data.pop("private_basins", []))
+
     token = _read_token(data.pop("token_file", None) or path.with_name("token"))
-    settings = Settings(workspace=workspace.resolve(), token=token, **data)
+    settings = Settings(workspace=workspace, token=token, private_basins=private, **data)
     _check_api_url(settings.api_url)
     command = shutil.which(Path(settings.model_command).expanduser())
     if command is None:
@@ -87,6 +103,17 @@ def load_settings(path: Path) -> Settings:
         api_url=settings.api_url.rstrip("/"),
         model_command=str(Path(command).absolute()),
     )
+
+
+def _private_basin(workspace: Path, name: str) -> Path:
+    """An entry that names nothing is an error: a typing mistake would send private values."""
+    try:
+        path = (workspace / Path(name).expanduser()).resolve(strict=True)
+    except (OSError, ValueError, RuntimeError):
+        path = None
+    if not name.strip() or path is None or not path.is_relative_to(workspace):
+        raise SettingsError(f'"private_basins" names "{name}", which is not in the workspace.')
+    return path
 
 
 def _beside_this_program(name: str) -> str:

@@ -15,8 +15,13 @@ api_url = "https://rffm.cloud"
 # The program that prepares the maps step by step, when it is not beside the runner or on PATH.
 # maps_command = "/home/me/rffm/bin/rffm-maps"
 
-# Send the observed discharge with the results. Default: false. The scores are always sent.
-# include_observed = true
+# Send the observed discharge with the results, so that the charts show it beside the simulated
+# flow. Default: true. The scores are always sent.
+# include_observed = false
+
+# Basins whose observed discharge and monthly values are never sent: folders or settings files in
+# the workspace. A folder covers everything in it.
+# private_basins = ["my-private-basin"]
 
 # Send monthly rainfall, evaporation and measured flow with a check of the input data, for the
 # charts of the calibration page. Default: false. The page then works without these charts.

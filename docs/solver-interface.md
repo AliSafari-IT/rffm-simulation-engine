@@ -41,6 +41,29 @@ Rules:
 - The config says nothing about the computer, such as the number of processors. Its owner decides that in the settings
   of the runner.
 
+### What the JSON Schema cannot check
+
+A form or a program that only uses the JSON Schema lets some wrong configs through. `RunConfig` also refuses:
+
+| Rule | Example of what is refused |
+|---|---|
+| paths stay inside the workspace, and use forward slashes | `../P.txt`, `/data/P.txt`, `C:\P.txt` |
+| names under `inputs` and `options` have only letters, digits and `_`, at most 64 | `precip file` |
+| `end` is after `start` | a period of zero length |
+| times have no time zone | `2004-04-22T00:00Z` |
+| the `window` of a map lies inside `time` | a map of the days before the run |
+| a `discharge` or `water_level` has either `value` or `path` | both, or neither |
+| these boundaries have different names | two times `west` |
+
+Units are fixed by the names, and a config cannot give others: `discharge` is in m³/s, and `water_level` in m in the
+vertical datum of the domain. After `RunConfig`, `options` must fit the `options_schema` of the model, and the adapter
+refuses what the model cannot do. Only the adapter sees the files.
+
+[run-config-cases.json](run-config-cases.json) has right and wrong configs for every one of these checks, each as a change
+(JSON merge patch, RFC 7396) of an example. `refused_by` names the first check that refuses it: `json_schema`,
+`run_config`, `registry` (no such model), `options_schema` or `adapter`. rffm-backend-api tests its own copy of
+`RunConfig` with the same file, so add a case when you add a rule.
+
 ## Adapter
 
 One adapter object is one run. A model provides six methods:
@@ -83,7 +106,7 @@ Each model has:
 | `experimental` | settings and parameters that work, but that the website does not offer |
 
 To add a model, write its adapter and add an entry to `MODELS` in `registry.py`. After a change of an entry or of the
-settings of WetSpa, install the new `rffm-wetspa`, run `python tests/test_registry.py`, and copy `models.json` to the API.
+settings of WetSpa, install the new `rffm-wetspa`, run `python tests/test_registry.py`, and copy `models.json` to the API (see [The runner and the API](#the-runner-and-the-api)).
 CI fails when the list differs from the newest WetSpa.
 
 ## WetSpa
@@ -199,6 +222,10 @@ raise it as `SolverError`. `RunError.text` puts both texts together as the API s
 The API takes a run config as a job of the type `run_model`, and stores the error code beside the text. For each model
 that a runner has, it names a feature such as `model_wetspa` when it asks for work. The API gives a run only to a runner
 that names its model, so an older runner never gets one that it does not know.
+
+rffm-backend-api keeps copies of `run-config.schema.json`, `run-config-cases.json`, `models.json` and the two examples, from
+one commit of this repository that it names in `contracts/engine.json`. Its CI compares them with that commit, and carries out
+both examples with the runner of that commit. After a change here, run `python tools/sync_engine.py <commit>` there.
 
 `model_sfincs` is only among them when the owner of the computer has set `sfincs_command`. Such a runner also adds the
 flood models and the inflow files of the workspace to the list of basins, as `flood_models` and `inflows`: their paths,

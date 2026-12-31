@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import uuid
 from collections import deque
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -17,11 +18,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..flood import missing_packages, sfincs
 from ..flood.inflow import FloodError, Inflow
-from ..flood.sfincs import SETTINGS, read_settings, with_setting
+from ..flood.series import Series, constant, read_series
+from ..flood.sfincs import SETTINGS, Given, read_settings, with_setting
 from ..runner.privacy import PathRemover
 from ..runner.process import LOG_LINES, Program
 from .adapter import SolverAdapter, inside
-from .config import InflowFile, MapOutput, RunConfig, SeriesOutput
+from .config import InflowFile, MapOutput, RunConfig, SeriesBoundary, SeriesOutput
 from .state import (
     ErrorCode,
     OutputFile,
@@ -45,7 +47,9 @@ DOCKER_FAILED = 125  # and up to 127: docker itself failed, and not the program 
 
 # Files with values over time. They count from tref, so tref cannot move when a model has one.
 TIMED = re.compile(r"(bzs|bca|bzi|dis|wnd|spw|prcp?|precip|am[a-z]+|net[a-z]+)file")
+GIVEN = "given values"  # instead of the model that calculated the flow
 PERCENT = re.compile(r"\s*(\d+)% complete,\s*([\d.]+|-) s remaining")
+CHART_STEPS = 20_000  # of the chart with the flow that went in, at most
 MAPS = ("water_depth", "water_level", "velocity")
 
 
@@ -78,6 +82,7 @@ class SfincsAdapter(SolverAdapter):
         self._progress: Progress | None = None
         self._end: RunStatus | None = None
         self._inflow: Inflow | None = None
+        self._rivers: dict[str, Series] = {}
         self._found: Any = None
 
     # -- prepare --------------------------------------------------------------------------
@@ -109,7 +114,7 @@ class SfincsAdapter(SolverAdapter):
             self._about = sfincs.read_about(source)
             self._copy(source)
             self._change_settings(options)
-            self._add_inflow()
+            self._add_boundaries()
         except FloodError as problem:
             raise SolverError(ErrorCode.INPUT_INVALID, self._clean(str(problem))) from None
 
@@ -183,33 +188,87 @@ class SfincsAdapter(SolverAdapter):
         path.write_bytes(text.encode("latin-1"))
         self._settings = read_settings(text)
 
-    def _add_inflow(self) -> None:
-        for boundary in self.config.boundaries:
-            if not isinstance(boundary, InflowFile):
-                raise SolverError(
-                    ErrorCode.UNSUPPORTED,
-                    f"A run cannot give SFINCS a boundary of the type {boundary.type} yet.",
-                    "Put it into the files of the flood model.",
-                )
-        if len(self.config.boundaries) > 1:
+    def _add_boundaries(self) -> None:
+        given = self.config.boundaries
+        files = [b for b in given if isinstance(b, InflowFile)]
+        rivers = [b for b in given if isinstance(b, SeriesBoundary) and b.type == "discharge"]
+        levels = [b for b in given if isinstance(b, SeriesBoundary) and b.type == "water_level"]
+        if len(files) > 1 or (files and rivers):
             raise SolverError(
                 ErrorCode.UNSUPPORTED,
-                "SFINCS takes one inflow file.",
-                "Make one inflow file with all gauges, in one run of WetSpa.",
+                "SFINCS takes one inflow file, or discharge at one or more places, and not both.",
+                "Make one inflow file with all gauges, in one run of WetSpa, or give a discharge "
+                "for each river.",
             )
         self._volumes: dict[str, float] = {}
-        if not self.config.boundaries:
-            if self._about.inflow and self._settings.get("srcfile", "none") in ("", "none"):
-                raise SolverError(
-                    ErrorCode.INVALID_CONFIG,
-                    "This flood model needs river flow, and the run gives none.",
-                    f"Give the flow at {', '.join(self._about.inflow)}, from a run of WetSpa.",
-                )
-            return
-        self._inflow = Inflow.load(inside(self.workspace, self.config.boundaries[0].path))
-        placed = sfincs.place(self._inflow, self._about)
-        self._volumes = sfincs.write(placed, self._model).volumes_m3
+        if files:
+            self._inflow = Inflow.load(inside(self.workspace, files[0].path))
+            placed = sfincs.place(self._inflow, self._about)
+            self._volumes = sfincs.write(placed, self._model).volumes_m3
+        elif rivers:
+            self._add_rivers(rivers)
+        elif self._about.inflow and self._settings.get("srcfile", "none") in ("", "none"):
+            raise SolverError(
+                ErrorCode.INVALID_CONFIG,
+                "This flood model needs river flow, and the run gives none.",
+                f"Give the flow at {', '.join(self._about.inflow)}, from a run of WetSpa or as "
+                "discharge.",
+            )
+        if levels:
+            self._add_levels(levels)
         self._settings = read_settings((self._model / SETTINGS).read_bytes().decode("latin-1"))
+
+    def _add_rivers(self, rivers: list[SeriesBoundary]) -> None:
+        named = [river.at for river in rivers if isinstance(river.at, str)]
+        known = self._about.inflow
+        if named and sorted(named) != sorted(known):
+            raise FloodError(
+                f"The run gives the flow at {', '.join(named)}. "
+                + (
+                    f"This flood model takes it at {', '.join(known)}, each of them once."
+                    if known
+                    else "This flood model has no places with a name, so give x and y instead."
+                )
+            )
+        places = []
+        for river in rivers:
+            series = self._series(river, lowest=0)
+            self._rivers[river.name] = series
+            self._volumes[river.name] = series.sums([self._start, self._stop])[-1]
+            cells = known[river.at] if isinstance(river.at, str) else [river.at]
+            # Shared equally by the cells of a wide river, as for an inflow file.
+            part = Series(series.times, [value / len(cells) for value in series.values])
+            for number, (x, y) in enumerate(cells, 1):
+                name = river.name if len(cells) == 1 else f"{river.name[:59]}_{number}"
+                places.append(Given(name, x, y, part))
+        sfincs.write_flows(places, self._model)
+
+    def _add_levels(self, levels: list[SeriesBoundary]) -> None:
+        for level in levels:
+            if isinstance(level.at, str):
+                raise SolverError(
+                    ErrorCode.UNSUPPORTED,
+                    f'SFINCS does not know the place "{level.at}" of the water level {level.name}.',
+                    "Give x and y in the coordinate system of the flood model.",
+                )
+        places = [Given(level.name, *level.at, self._series(level)) for level in levels]
+        sfincs.write_levels(places, self._model)
+
+    def _series(self, boundary: SeriesBoundary, lowest: float = float("-inf")) -> Series:
+        """The values during the run, with a row at its start and its end."""
+        if boundary.value is not None:
+            if boundary.value < lowest:
+                raise FloodError(f"The value of {boundary.name} must not be below {lowest:g}.")
+            return constant(boundary.value, self._start, self._stop)
+        series = read_series(inside(self.workspace, boundary.path), boundary.path, lowest)
+        first, last = series.times[0], series.times[-1]
+        if first > self._start or last < self._stop:
+            raise FloodError(
+                f"The run goes from {self._start} to {self._stop}, but the values of "
+                f"{boundary.name} go from {first} to {last}. Choose another period, or a longer "
+                "series."
+            )
+        return series.during(self._start, self._stop)
 
     # -- run ------------------------------------------------------------------------------
 
@@ -371,6 +430,8 @@ class SfincsAdapter(SolverAdapter):
 
     def _inflow_part(self) -> dict[str, Any] | None:
         """The flow at each gauge during the run, as the hydrological model gave it."""
+        if self._rivers:
+            return self._given_flow()
         if (inflow := self._inflow) is None:
             return None
         step = (inflow.end - inflow.start) / len(inflow.points[0].q_m3s)
@@ -385,6 +446,28 @@ class SfincsAdapter(SolverAdapter):
                 {"name": p.name, "q_m3s": [float(f"{q:.5g}") for q in p.q_m3s[first:last]]}
                 for p in inflow.points
             ],
+        }
+
+    def _given_flow(self) -> dict[str, Any]:
+        """The discharge that the run itself gave, as the mean of each step."""
+        length = self._stop - self._start
+        hours = 1 + (length // timedelta(hours=1)) // CHART_STEPS
+        step = timedelta(hours=hours)
+        count = -(-length // step)
+        times = [min(self._start + n * step, self._stop) for n in range(count + 1)]
+        seconds = [(b - a).total_seconds() for a, b in zip(times, times[1:], strict=False)]
+        points = []
+        for name, series in self._rivers.items():
+            sums = series.sums(times)
+            parts = zip(sums, sums[1:], seconds, strict=False)
+            flows = [float(f"{(b - a) / s:.5g}") for a, b, s in parts]
+            points.append({"name": name, "q_m3s": flows})
+        return {
+            "title": "Discharge of this run",
+            "model": GIVEN,
+            "start": self._start.isoformat(timespec="minutes"),
+            "dt_hours": hours,
+            "points": points,
         }
 
 

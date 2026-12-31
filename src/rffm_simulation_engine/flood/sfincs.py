@@ -13,12 +13,18 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from .inflow import FloodError, Inflow, Point, epsg
+from .series import Series
 
 SETTINGS = "sfincs.inp"
 ABOUT = "rffm-flood.json"
 POINTS = "wetspa.src"
 FLOWS = "wetspa.dis"
+RUN_POINTS = "run.src"
+RUN_FLOWS = "run.dis"
+LEVEL_POINTS = "run.bnd"
+LEVELS = "run.bzs"
 ACTIVE = 1
+LEVEL_CELL = 2  # a cell at the edge that takes the water level of the boundary
 MAX_SECONDS = 2**24  # SFINCS keeps these times in single precision, exact up to here
 
 
@@ -28,6 +34,16 @@ class Written:
     stop: datetime
     volumes_m3: dict[str, float]
     """Water that enters at each point between start and stop."""
+
+
+@dataclass(frozen=True)
+class Given:
+    """A series of the run itself, at one place of the flood model."""
+
+    name: str
+    x: float
+    y: float
+    series: Series
 
 
 @dataclass(frozen=True)
@@ -94,12 +110,7 @@ def place(inflow: Inflow, about: About) -> Inflow:
 
 def write(inflow: Inflow, folder: Path) -> Written:
     """Add the inflow to the SFINCS model in this folder. Nothing is written after an error."""
-    path = folder / SETTINGS
-    try:
-        text = path.read_bytes().decode("latin-1")
-    except OSError as problem:
-        raise FloodError(f"Cannot read {path}: {problem.strerror}.") from None
-    settings = read_settings(text)
+    text, settings = _open(folder)
     _refuse_other_inflow(settings)
     _check_crs(settings, inflow)
     start, stop = time_of(settings, "tstart"), time_of(settings, "tstop")
@@ -129,21 +140,102 @@ def write(inflow: Inflow, folder: Path) -> Written:
         numbers = " ".join(f"{flow:.7g}" for flow in flows)
         rows.append(f"{from_second + (index > first)} {numbers}\n")
         rows.append(f"{to_second} {numbers}\n")
-        if max(abs(from_second), abs(to_second)) > MAX_SECONDS:
-            raise FloodError(
-                f"The run is more than {MAX_SECONDS // 86400} days away from tref, too far for the "
-                f"clock of SFINCS. Set tref in {SETTINGS} to the start of the run, or make the run "
-                "shorter."
-            )
+        _check_clock(from_second, to_second)
 
     places = [f'{point.x:.3f} {point.y:.3f} "{point.name}"\n' for point in inflow.points]
-    (folder / POINTS).write_text("".join(places), encoding="ascii")
-    (folder / FLOWS).write_text("".join(rows), encoding="ascii")
-    text = with_setting(with_setting(text, "srcfile", POINTS), "disfile", FLOWS)
+    _save(folder, text, {("srcfile", POINTS): places, ("disfile", FLOWS): rows})
+    return Written(start, stop, volumes)
+
+
+def write_flows(rivers: list[Given], folder: Path) -> None:
+    """Add discharge at points to the SFINCS model in this folder, m3/s."""
+    text, settings = _open(folder)
+    _refuse_other_inflow(settings)
+    _check_places(settings, folder, rivers)
+    points = [f'{river.x:.3f} {river.y:.3f} "{river.name}"\n' for river in rivers]
+    rows = _rows(settings, rivers)
+    _save(folder, text, {("srcfile", RUN_POINTS): points, ("disfile", RUN_FLOWS): rows})
+
+
+def write_levels(places: list[Given], folder: Path) -> None:
+    """Add water levels at the edge to the SFINCS model in this folder, m.
+
+    A cell of the edge takes the level between its two nearest places, so a place does not have to
+    be in a cell itself.
+    """
+    text, settings = _open(folder)
+    for key in ("bndfile", "bzsfile", "bcafile", "netbndbzsbzifile"):
+        if settings.get(key, "none") not in ("none", ""):
+            raise FloodError(
+                f"This model already has water levels at its edge from {settings[key]}. Remove "
+                f'the line "{key}" from {SETTINGS} to give them with a run.'
+            )
+    columns, rows = _grid(settings)
+    if LEVEL_CELL not in _read_mask(settings, folder, columns, rows).values():
+        raise FloodError(
+            f"No cell of this flood model takes a water level (mask value {LEVEL_CELL}). Set that "
+            "value in the mask, in the cells of the edge where the water level is known."
+        )
+    width, height = columns * _number(settings, "dx"), rows * _number(settings, "dy")
+    reach = max(width, height)
+    for place in places:
+        east, north = _along_grid(settings, place)
+        if not (-reach <= east <= width + reach and -reach <= north <= height + reach):
+            raise FloodError(
+                f"{place.name} ({place.x:.0f}, {place.y:.0f}) is far outside the flood model. Give "
+                f"x and y in its coordinate system{_named(settings)}."
+            )
+    points = [f"{place.x:.3f} {place.y:.3f}\n" for place in places]
+    levels = _rows(settings, places)
+    _save(folder, text, {("bndfile", LEVEL_POINTS): points, ("bzsfile", LEVELS): levels})
+
+
+def _open(folder: Path) -> tuple[str, dict[str, str]]:
+    path = folder / SETTINGS
+    try:
+        text = path.read_bytes().decode("latin-1")
+    except OSError as problem:
+        raise FloodError(f"Cannot read {path}: {problem.strerror}.") from None
+    return text, read_settings(text)
+
+
+def _save(folder: Path, text: str, files: dict[tuple[str, str], list[str]]) -> None:
+    """Write the files, each named by its keyword in the settings, and the settings at the end."""
+    for (key, name), lines in files.items():
+        (folder / name).write_text("".join(lines), encoding="ascii")
+        text = with_setting(text, key, name)
     temporary = folder / f"{SETTINGS}.new"
     temporary.write_bytes(text.encode("latin-1"))
-    os.replace(temporary, path)
-    return Written(start, stop, volumes)
+    os.replace(temporary, folder / SETTINGS)
+
+
+def _rows(settings: dict[str, str], places: list[Given]) -> list[str]:
+    """One row for each time that any of the series has. SFINCS draws straight lines between."""
+    reference = time_of(settings, "tref" if "tref" in settings else "tstart")
+    times = sorted({time for place in places for time in place.series.times})
+    seconds = [round((time - reference).total_seconds()) for time in times]
+    _check_clock(seconds[0], seconds[-1])
+    if all(place.series.times == times for place in places):
+        values = [place.series.values for place in places]
+    else:
+        values = [[place.series.at(time) for time in times] for place in places]
+    return [
+        f"{second} {' '.join(f'{value:.7g}' for value in row)}\n"
+        for second, row in zip(seconds, zip(*values, strict=True), strict=True)
+    ]
+
+
+def _check_clock(first: int, last: int) -> None:
+    if max(abs(first), abs(last)) > MAX_SECONDS:
+        raise FloodError(
+            f"The run is more than {MAX_SECONDS // 86400} days away from tref, too far for the "
+            f"clock of SFINCS. Set tref in {SETTINGS} to the start of the run, or make the run "
+            "shorter."
+        )
+
+
+def _named(settings: dict[str, str]) -> str:
+    return f", {epsg(settings['epsg'])}" if "epsg" in settings else ""
 
 
 def read_settings(text: str) -> dict[str, str]:
@@ -212,29 +304,40 @@ def _number(settings: dict[str, str], key: str, default: float | None = None) ->
         raise FloodError(f"{key} in {SETTINGS} is missing or not a number.") from None
 
 
-def _check_places(settings: dict[str, str], folder: Path, points: list[Point]) -> None:
-    """Every point must be in an active cell, where the water can go."""
+def _grid(settings: dict[str, str]) -> tuple[int, int]:
     if settings.get("qtrfile", "none") != "none":
         raise FloodError("Models with a quadtree grid are not supported yet. Use a regular grid.")
-    columns, rows = int(_number(settings, "mmax")), int(_number(settings, "nmax"))
-    mask = _read_mask(settings, folder, columns, rows)
+    return int(_number(settings, "mmax")), int(_number(settings, "nmax"))
+
+
+def _along_grid(settings: dict[str, str], point: Point | Given) -> tuple[float, float]:
+    """The place in m from the corner of the grid, along its two sides."""
     angle = math.radians(_number(settings, "rotation", 0.0))
+    east = point.x - _number(settings, "x0", 0.0)
+    north = point.y - _number(settings, "y0", 0.0)
+    return (
+        math.cos(angle) * east + math.sin(angle) * north,
+        math.cos(angle) * north - math.sin(angle) * east,
+    )
+
+
+def _check_places(
+    settings: dict[str, str], folder: Path, points: list[Point] | list[Given]
+) -> None:
+    """Every point must be in an active cell, where the water can go."""
+    columns, rows = _grid(settings)
+    mask = _read_mask(settings, folder, columns, rows)
     for point in points:
-        east = point.x - _number(settings, "x0", 0.0)
-        north = point.y - _number(settings, "y0", 0.0)
-        column = math.floor(
-            (math.cos(angle) * east + math.sin(angle) * north) / _number(settings, "dx")
-        )
-        row = math.floor(
-            (math.cos(angle) * north - math.sin(angle) * east) / _number(settings, "dy")
-        )
+        along, across = _along_grid(settings, point)
+        column = math.floor(along / _number(settings, "dx"))
+        row = math.floor(across / _number(settings, "dy"))
         where = f"{point.name} ({point.x:.0f}, {point.y:.0f})"
         if not (0 <= column < columns and 0 <= row < rows):
             raise FloodError(f"{where} is outside the grid of the flood model.")
         if mask.get(column * rows + row, 0) != ACTIVE:
             raise FloodError(
                 f"{where} is not in an active cell of the flood model (mask value {ACTIVE}). "
-                "Correct x and y in the inflow file, or the mask."
+                "Correct its x and y, or the mask."
             )
 
 

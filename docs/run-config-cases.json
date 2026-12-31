@@ -7,6 +7,7 @@
     {"name": "only the required keys", "example": "wetspa", "change": {"domain": {"crs": null}, "outputs": null, "options": null}, "refused_by": null},
     {"name": "a WetSpa run with another rainfall table", "example": "wetspa", "change": {"inputs": {"precip_file": "illinois-river/P_2.txt"}}, "refused_by": null},
     {"name": "a WetSpa run that writes an inflow file", "example": "wetspa", "change": {"options": {"inflow_gauges": ["siloam_springs"]}}, "refused_by": null},
+    {"name": "a SFINCS run with uploaded flow and a constant water level", "example": "sfincs", "change": {"boundaries": [{"type": "discharge", "name": "river", "at": "siloam_springs", "path": "rffm-uploads/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.csv"}, {"type": "water_level", "name": "sea", "at": [362550, 3996510], "value": 1.5}]}, "refused_by": null},
     {"name": "another format", "example": "wetspa", "change": {"format": "other"}, "refused_by": "json_schema"},
     {"name": "another schema version", "example": "wetspa", "change": {"schema": 2}, "refused_by": "json_schema"},
     {"name": "an unknown key", "example": "wetspa", "change": {"processors": 4}, "refused_by": "json_schema"},

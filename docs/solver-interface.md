@@ -138,7 +138,8 @@ together. The folder of the basin is only read.
 - `analysis_points` are more places where the results hold the flow, as `{"name": "town", "subbasin": 3}`: the outlet of
   that subbasin, where WetSpa routes the flow by river. The gauges of the basin stay.
 - The results file has `provenance`: the version of the runner, and in `inputs` the SHA-256 of every table and map that
-  the model read, as `precip_file` or `grid_dir/runoff_co.asc`. They are taken before the run and again after it, from
+  the model read, as `precip_file` or `grid_dir/runoff_co.asc`, and
+  `gauge_obs_file/<gauge>` for the measured flow of a gauge. They are taken before the run and again after it, from
   the paths that WetSpa gave to the model. When the two differ, the run fails. No path is in it. This tells in what two
   runs differ, which their settings cannot, because a file can change behind its path. It does not tell apart two builds
   of WetSpa with the same version number.

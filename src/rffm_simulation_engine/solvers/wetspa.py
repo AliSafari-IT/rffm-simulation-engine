@@ -97,7 +97,10 @@ class Options(BaseModel):
     """Gauges whose flow goes into an inflow file, for the boundary of a flood model."""
     analysis_points: Annotated[list[AnalysisPoint], Field(max_length=200)] = []
     """More places where the results hold the flow, besides the gauges of the basin."""
-    input_sha256: Annotated[dict[InputName, Sha256], Field(max_length=200)] = {}
+    input_sha256: Annotated[
+        dict[InputName, Sha256],
+        Field(max_length=200, json_schema_extra={"additionalProperties": False}),
+    ] = {}
     """What the inputs must be, by the names in the ``provenance`` of the results. When a file is
     another one, the run does not start."""
 
@@ -221,10 +224,15 @@ class WetSpaAdapter(SolverAdapter):
         except (OSError, ValueError, RecursionError):
             return None
 
-    def _gauges(self, own: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _gauges(self, own: list[Any]) -> list[dict[str, Any]]:
         """The gauges of the basin and the analysis points. A list in the settings of the run
         replaces that of the basin, so it must hold both."""
-        subbasins = {g.get("name"): g.get("subbasin") for g in own if isinstance(g, dict)}
+        # The input check of WetSpa, which comes later, tells what is wrong with other gauges.
+        subbasins = {
+            g["name"]: g.get("subbasin")
+            for g in own
+            if isinstance(g, dict) and isinstance(g.get("name"), str)
+        }
         more = []
         for point in self._options.analysis_points:
             if point.name not in subbasins:

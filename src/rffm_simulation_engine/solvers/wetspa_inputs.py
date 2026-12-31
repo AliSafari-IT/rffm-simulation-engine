@@ -16,9 +16,13 @@ TABLES = ("precip_file", "pet_file", "temp_file")
 GRIDDED = ("precip_grid_file", "pet_grid_file", "temp_grid_file")
 OBSERVED = "obs_discharge_file"
 GRID_DIR = "grid_dir"
+GAUGE_OBSERVED = "gauge_obs_file"
 PATHS = (*TABLES, *GRIDDED, OBSERVED, GRID_DIR)
 
 _NAMELIST = re.compile(r"^\s*(\w+) = '(.*)',?\s*$")
+# The name of a gauge has its subbasin on the same line, and the file a line of its own.
+_GAUGE_NAME = re.compile(r"^\s*gauge_name\((\d+)\) = '(\w+)'")
+_GAUGE_FILE = re.compile(r"^\s*gauge_obs_file\((\d+)\) = '(.*)',?\s*$")
 
 
 def read_settings(file: Path, seen: tuple[Path, ...] = ()) -> dict[str, Any]:
@@ -52,18 +56,26 @@ def read_settings(file: Path, seen: tuple[Path, ...] = ()) -> dict[str, Any]:
     return read_settings(file.parent / base, (*seen, file)) | data
 
 
-def used_paths(namelist: Path) -> dict[str, str]:
+def used_paths(namelist: Path) -> dict[str, Any]:
     """The paths that WetSpa itself gave to the model, from ``config.nml`` in its output."""
-    found = {}
+    found: dict[str, Any] = {}
+    gauges: dict[str, dict[str, str]] = {}
     for line in namelist.read_text(encoding="utf-8").splitlines():
         match = _NAMELIST.match(line)
         if match and match[1] in PATHS and match[2]:
             found[match[1]] = match[2].replace("''", "'")
-    return found
+        elif match := _GAUGE_NAME.match(line):
+            gauges[match[1]] = {"name": match[2]}
+        elif match := _GAUGE_FILE.match(line):
+            gauges[match[1]]["obs_file"] = match[2].replace("''", "'")
+    return found | {"gauges": list(gauges.values())}
 
 
 def hash_inputs(settings: dict[str, Any]) -> dict[str, str]:
-    """The SHA-256 of each table and of each map, such as ``grid_dir/runoff_co.asc``."""
+    """The SHA-256 of each table and of each map, such as ``grid_dir/runoff_co.asc``.
+
+    The measured flow of a gauge is ``gauge_obs_file/<name of the gauge>``.
+    """
     found = {}
     for name in PATHS:
         path = settings.get(name)
@@ -77,6 +89,9 @@ def hash_inputs(settings: dict[str, Any]) -> dict[str, str]:
         found[name] = _sha256(Path(path))
         if name in GRIDDED:
             found[f"{name}/header"] = _sha256(Path(path).with_suffix(".hdr"))
+    for gauge in settings.get("gauges") or []:
+        if gauge.get("obs_file"):
+            found[f"{GAUGE_OBSERVED}/{gauge['name']}"] = _sha256(Path(gauge["obs_file"]))
     return found
 
 

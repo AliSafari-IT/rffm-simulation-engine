@@ -20,6 +20,7 @@ from rffm_simulation_engine.solvers import (
     WetSpaAdapter,
     execute,
 )
+from rffm_simulation_engine.solvers.wetspa import Options
 
 MODEL = shutil.which("rffm-wetspa")
 
@@ -332,6 +333,11 @@ def test_results_name_their_inputs(places, tmp_path: Path) -> None:
     precip = (workspace / BASIN).parent / settings["precip_file"]
     assert inputs["precip_file"] == hashlib.sha256(precip.read_bytes()).hexdigest()
     assert str(workspace) not in json.dumps(first)
+    measured = {g["name"]: g["obs_file"] for g in settings["gauges"] if g.get("obs_file")}
+    assert measured
+    for name, table in measured.items():
+        content = ((workspace / BASIN).parent / table).read_bytes()
+        assert inputs[f"gauge_obs_file/{name}"] == hashlib.sha256(content).hexdigest()
 
     shutil.rmtree(folder)
     folder.mkdir()
@@ -347,6 +353,20 @@ def test_results_name_their_inputs(places, tmp_path: Path) -> None:
     assert problem.error.code is ErrorCode.INPUT_INVALID
     assert "planned with: grid_dir/runoff_co.asc" in str(problem)
     assert not (folder / "output").exists()  # stopped before the model
+
+
+def test_damaged_gauges_are_told_by_the_input_check(places) -> None:
+    file = places[0] / BASIN
+    settings = json.loads(file.read_text())
+    settings["gauges"] = [{"name": [], "subbasin": 1}]
+    file.write_text(json.dumps(settings))
+    points = {"analysis_points": [{"name": "town", "subbasin": 1}]}
+    assert "gauges.0.name" in str(refused(places, options=points))
+
+
+def test_the_schema_refuses_the_names_that_the_adapter_refuses() -> None:
+    schema = Options.model_json_schema()["properties"]["input_sha256"]
+    assert schema["additionalProperties"] is False and schema["patternProperties"]
 
 
 def test_inputs_that_change_during_the_run(places, monkeypatch: pytest.MonkeyPatch) -> None:

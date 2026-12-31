@@ -528,6 +528,7 @@
             "type": "array"
           },
           "input_sha256": {
+            "additionalProperties": false,
             "default": {},
             "maxProperties": 200,
             "patternProperties": {

@@ -269,10 +269,18 @@ def build(data: Path, folder: Path, options: argparse.Namespace) -> None:
     print(f"{sum(written.volumes_m3.values()) / 1e6:.1f} million m3 of water")
 
 
+def fetch_image(image: str) -> None:
+    """Download it if it is not here yet, so that this does not count as time of the solver."""
+    here = subprocess.run(["docker", "image", "inspect", image], capture_output=True)
+    if here.returncode:
+        subprocess.run(["docker", "pull", image], check=True)
+
+
 def run(folder: Path, threads: int) -> float:
     """Returns how many seconds it took."""
     command = ["docker", "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}"]
     command += ["-e", f"OMP_NUM_THREADS={threads}", "-v", f"{folder.resolve()}:/data", IMAGE]
+    fetch_image(IMAGE)
     begin = time.monotonic()
     with (folder / "run.log").open("w") as log:
         subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, check=True)

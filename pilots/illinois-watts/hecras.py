@@ -31,6 +31,7 @@ from pilot import (
     TREES,
     UPSTREAM_EDGE,
     add_model_options,
+    fetch_image,
     make_inflow,
     river,
     score,
@@ -297,6 +298,7 @@ def in_container(folder: Path, image: str, command: str, log: str, threads: int)
     options = ["--rm", "--network", "none", "--user", f"{os.getuid()}:{os.getgid()}"]
     options += ["-e", f"PROGRAM={PROGRAM}", "-e", f"OMP_NUM_THREADS={threads}"]
     options += ["-v", f"{folder.resolve()}:/job", "--entrypoint", "bash"]
+    fetch_image(image)
     begin = time.monotonic()
     with (folder / log).open("w") as file:
         subprocess.run(

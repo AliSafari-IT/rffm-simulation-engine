@@ -2,12 +2,13 @@
 
     python compare.py data runs/compare --lisflood path/to/lisflood --accept-hecras-terms
 
-A run that has finished before is not repeated. All runs take about 40 minutes on 4 cores. Do
-nothing else on the computer meanwhile, because the times count.
+A run that has finished before is not repeated, and one that did not finish starts again. All runs
+take about 40 minutes on 4 cores. Do nothing else on the computer meanwhile, as the times count.
 """
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -70,6 +71,8 @@ def main() -> None:
         scores = runs / name / "scores.json"
         if not scores.exists():
             print(name, flush=True)
+            if (runs / name).exists():  # an earlier try that did not finish
+                shutil.rmtree(runs / name)
             command = [sys.executable, script, str(data), str(runs / name), *more]
             subprocess.run(command, cwd=HERE, check=True, stdout=subprocess.DEVNULL)
         result["runs"][name] = json.loads(scores.read_text())

@@ -25,6 +25,7 @@ from .api import Api, ApiRefused, ApiUnavailable, AttemptEnded, Job
 from .calibration import NotAllowed, new_output_folder
 from .failure import JobFailed
 from .settings import Settings
+from .uploads import fetch_uploads
 
 RUNS = "runs"
 
@@ -77,6 +78,7 @@ def run_model(
     results = folder / "results.json"
     try:
         config = _config(job)
+        fetch_uploads(config, settings.workspace, api)
         adapter = _adapter(config, settings, folder / "run")
         outputs = execute(adapter, tell, every)
         observed = settings.include_observed and not _is_private(config, settings)

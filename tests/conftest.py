@@ -101,6 +101,8 @@ class FakeApi:
         self.stop_after: int | None = None
         self.tokens: set[str | None] = set()
         self.received: list[tuple[str, dict]] = []
+        # What a request for an uploaded file gets, one after the other.
+        self.files: dict[str, list[tuple[int, bytes]]] = {}
         self.answers: dict[str, list[tuple[int, dict | None]]] = {}
         api = self
 
@@ -131,6 +133,13 @@ class FakeApi:
                 self.wfile.write(content)
 
             do_PUT = do_POST
+
+            def do_GET(self) -> None:
+                status, content = api.files[self.path.rsplit("/", 1)[1]].pop(0)
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(content)))
+                self.end_headers()
+                self.wfile.write(content)
 
             def do_DELETE(self) -> None:
                 api.removed.append(self.path)

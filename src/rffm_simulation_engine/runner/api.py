@@ -11,7 +11,7 @@ from rffm_simulation_engine import __version__
 TIMEOUT_SECONDS = 20
 # The kinds of work besides a model run and a plain calibration. The API gives a runner no job
 # that needs something it does not name here.
-FEATURES = ("inspection", "calibration_setup")
+FEATURES = ("inspection", "calibration_setup", "uploads")
 
 
 class ApiUnavailable(Exception):
@@ -89,6 +89,14 @@ class Api:
     def remove_projects(self) -> None:
         self._send("DELETE", "/api/runner/projects", b"")
 
+    def boundary_file(self, sha256: str, max_bytes: int) -> bytes:
+        """A file that a person uploaded, and that the active run of this computer names."""
+        path = f"/api/runner/boundary-files/{quote(sha256, safe='')}"
+        status, content = self._request("GET", path, None, max_bytes)
+        if status == 200:
+            return content
+        raise self._problem(status, content)
+
     @staticmethod
     def _attempt(job: Job, message: str) -> str:
         job_id, attempt_id = quote(job.id, safe=""), quote(job.attempt_id, safe="")
@@ -96,30 +104,42 @@ class Api:
 
     def _send(self, method: str, path: str, body: Any) -> Any:
         content = body if isinstance(body, bytes) else json.dumps(body).encode()
+        status, answer = self._request(method, path, content)
+        if status == 204:
+            return None
+        if status == 200 and (data := _json(answer)) is not None:
+            return data
+        raise self._problem(status, answer)
+
+    def _request(
+        self, method: str, path: str, content: bytes | None, max_bytes: int | None = None
+    ) -> tuple[int, bytes]:
         connection = self._connection(self._host, self._port, timeout=TIMEOUT_SECONDS)
         try:
             connection.request(method, path, content, self._headers)
             response = connection.getresponse()
-            status, answer = response.status, response.read()
+            return response.status, response.read(max_bytes and max_bytes + 1)
         except (OSError, http.client.HTTPException) as error:
             raise ApiUnavailable(f"No connection to the API ({error}).") from None
         finally:
             connection.close()
 
-        if status == 204:
-            return None
-        try:
-            data = json.loads(answer)
-        except ValueError:
-            data = None
-        if status == 200 and data is not None:
-            return data
+    @staticmethod
+    def _problem(status: int, answer: bytes) -> Exception:
+        data = _json(answer)
         detail = data.get("detail") if isinstance(data, dict) else None
         if status == 409:
-            raise AttemptEnded(detail or "The API no longer wants this attempt.")
+            return AttemptEnded(detail or "The API no longer wants this attempt.")
         if 400 <= status < 500 and status not in (408, 429):
-            raise ApiRefused(
+            return ApiRefused(
                 f"The API refused the message ({status}): {detail or 'no reason given'}",
                 status,
             )
-        raise ApiUnavailable(f"The API answered with status {status}.")
+        return ApiUnavailable(f"The API answered with status {status}.")
+
+
+def _json(content: bytes) -> Any:
+    try:
+        return json.loads(content)
+    except ValueError:
+        return None

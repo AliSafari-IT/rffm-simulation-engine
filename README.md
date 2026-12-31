@@ -90,7 +90,8 @@ systemctl --user restart rffm-runner
 1. Put the folder of a flood model in the workspace, with `sfincs.inp` and a
    [`rffm-flood.json`](docs/solver-interface.md#sfincs) that names the gauges where the river enters.
 2. Run WetSpa, and choose that flood model under "Also save the river flow for a flood model".
-3. Run SFINCS with that flow. The files are kept in `runs/<date>-<job id>` in the folder of the flood model.
+3. Run SFINCS with that flow. Instead, a run can give the flow of each river itself, and a water level at the edge
+   ([how](docs/solver-interface.md#flow-and-water-level-that-a-run-gives)). The files are kept in `runs/<date>-<job id>` in the folder of the flood model.
 
 With SFINCS switched on, the list of basins also names the flood models and the files with river flow (`inflow*.json`).
 
@@ -201,6 +202,8 @@ It runs while you are signed in to the computer. `loginctl enable-linger` keeps 
   `private_basins`.
 - The API cannot change these settings.
 - The names of the basins in the workspace are sent, unless you set `share_basin_list = false`.
+- It writes a file from RFFM into the workspace only when a run names a file that you uploaded on the website. It goes
+  into the folder `rffm-uploads`, under its SHA-256, and holds at most 10 MB. The runner never opens it as a program.
 - Folder names are removed from log lines before they are sent.
 - It connects to an API on the internet only over HTTPS. The token gives access to nothing except your own runs, and
   you can unlink the computer in RFFM at any time.

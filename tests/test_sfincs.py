@@ -250,9 +250,9 @@ def test_tref_stays_when_other_files_count_from_it(start, workspace: Path, tmp_p
             "not found",
         ),
         (
-            {"boundaries": [{"type": "water_level", "name": "sea", "at": [1, 2], "value": 1}]},
-            "unsupported",
-            "water_level",
+            {"boundaries": [{"type": "water_level", "name": "sea", "at": "sea", "value": 1}]},
+            "invalid_config",
+            "needs river flow",
         ),
         ({"time": {"start": "2020-01-01T00:00", "end": "2020-01-02T00:00"}}, "input_invalid", "co"),
         (

@@ -149,7 +149,7 @@ package.
 | `domain.path` | the folder of the flood model, with `sfincs.inp` and a regular grid |
 | `domain.crs` | not needed. When given, it must be that of the flood model |
 | `inputs` | none: refused |
-| `boundaries` | one `inflow_file`. The types `discharge` and `water_level` are refused: put them into the flood model |
+| `boundaries` | one `inflow_file`, or `discharge` at one or more places, and not both. `water_level` at one or more places beside them: see [below](#flow-and-water-level-that-a-run-gives) |
 | `time` | any period that the inflow covers. Left out: `tstart` to `tstop` of the flood model |
 | `outputs`, `series` | `water_level` at the points of `obsfile` and `discharge` through the lines of `crsfile`. Both are always written, for all places |
 | `outputs`, `map` | the `max` of `water_depth` (always written), `water_level` or `velocity`, over the whole run. As `.asc` files, only for square cells without rotation |
@@ -169,6 +169,30 @@ The folder of the flood model can hold a file `rffm-flood.json`:
 equally by them. This replaces the place in the inflow file, which is the middle of a coarser cell and can be beside the
 river. The gauges in the inflow file must be exactly these. Without `rffm-flood.json`, the places in the inflow file count.
 
+### Flow and water level that a run gives
+
+A boundary of the type `discharge` or `water_level` holds for the whole run with `value`, or comes from a CSV file:
+
+```text
+time,value
+2021-07-14T00:00,12.5
+2021-07-14T01:00,18
+```
+
+- The file is UTF-8, with these two columns, commas between them and points in the numbers. Each time is after the one
+  before, without a time zone. No value may be missing. Between two rows the value changes in a straight line.
+- The file must cover the whole run.
+- `at` of a `discharge` is x and y in the coordinate system of the flood model, in an active cell (mask value 1), or a
+  name under `inflow` in `rffm-flood.json`. A run that uses such names must give the flow at all of them.
+- `discharge` flows into the model and is never negative.
+- `at` of a `water_level` is x and y. Every cell with the mask value 2 takes the level between the two nearest places, so
+  a place can lie outside the grid. The level counts from the vertical datum of the flood model, and nothing can check
+  that. A flood model without such cells is refused.
+- A flood model that already names its own files for this (`srcfile`, `bndfile` and others) is refused, so that nothing is
+  replaced without anyone seeing it.
+
+### More about SFINCS
+
 - With detail inside the cells (`sbgfile`), the depth is the volume of water in a cell divided by its area. In a cell at
   the edge of a river it is less than the depth in the river.
 - When a run has another period than the flood model, `tref` moves with it, unless the model has other files with values
@@ -178,6 +202,7 @@ river. The gauges in the inflow file must be exactly these. Without `rffm-flood.
   picture in web mercator, the highest levels at the points, `summary`, and in `inflow` the river flow that went in.
 - `summary` has `inflow_million_m3`, `flooded_area_km2` and `max_depth_m` (both count water of 0.1 m or more), and the
   highest flow through each line.
+- When the run itself gave the discharge, `inflow` holds its mean over each hour, and `model` is `given values`.
 
 ## States
 
@@ -230,6 +255,11 @@ both examples with the runner of that commit. After a change here, run `python t
 `model_sfincs` is only among them when the owner of the computer has set `sfincs_command`. Such a runner also adds the
 flood models and the inflow files of the workspace to the list of basins, as `flood_models` and `inflows`: their paths,
 titles, periods, coordinate systems and gauges, and never the flow.
+
+A boundary can name a file that a person uploaded on the website, as `rffm-uploads/<SHA-256>.csv` or `.json`. The feature
+`uploads` tells the API that this runner can get it. The runner asks `GET /api/runner/boundary-files/{sha256}` before the
+run, compares the SHA-256, and keeps the file at that path in the workspace. You can delete the folder
+`rffm-uploads` when no run is active: a run that needs a file gets it again.
 
 The run happens in a temporary folder. At the end the runner copies the files of the model and `run-config.json` to a new
 folder `runs/<date>-<job id>` beside the settings file of the basin, or in the folder of the flood model.

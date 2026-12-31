@@ -160,3 +160,43 @@ def test_docker_stops_with_the_run(tmp_path: Path) -> None:
     assert adapter.status().state == "cancelled"
     command = ["docker", "ps", "--quiet", "--filter", f"name={adapter._container}"]
     assert subprocess.run(command, capture_output=True, text=True).stdout == ""
+
+
+def test_flow_and_water_level_of_a_run(tmp_path: Path) -> None:
+    """Without WetSpa: a river that rises, and a sea level at the southern edge that rises later."""
+    from netCDF4 import Dataset
+
+    from rffm_simulation_engine.solvers import RunConfig, SfincsAdapter, execute
+
+    write_model(tmp_path / "flood")
+    rows = [" ".join(["2" if row == 0 else "1"] * COLUMNS) for row in range(ROWS)]
+    (tmp_path / "flood/sfincs.msk").write_text("\n".join(rows) + "\n")
+    (tmp_path / "q.csv").write_text(
+        "time,value\n2001-10-01T00:00,20\n2001-10-01T06:00,80\n2001-10-03T00:00,80\n"
+    )
+    # The ground at the edge is 10 m and higher.
+    (tmp_path / "sea.csv").write_text(
+        "time,value\n2001-10-01T00:00,10.5\n2001-10-01T12:00,10.5\n2001-10-03T00:00,12.5\n"
+    )
+    middle = WEST + (ACROSS + 0.5) * CELL
+    river = {"type": "discharge", "name": "river", "at": [middle, SOUTH + 80.5 * CELL]}
+    sea = {"type": "water_level", "name": "sea", "at": [middle, SOUTH - CELL]}
+    run = RunConfig(
+        solver="sfincs",
+        title="Both ends",
+        domain={"path": "flood"},
+        boundaries=[river | {"path": "q.csv"}, sea | {"path": "sea.csv"}],
+        time={"start": "2001-10-01T00:00", "end": "2001-10-02T12:00"},
+    )
+    (tmp_path / "run").mkdir()
+    adapter = SfincsAdapter(run, tmp_path, tmp_path / "run")
+    outputs = execute(adapter, every=1)
+    entered = (6 * 50 + 30 * 80) * 3600
+    assert outputs.summary["inflow_million_m3"] == pytest.approx(entered / 1e6, rel=1e-3)
+    with Dataset(tmp_path / "run/model/sfincs_his.nc") as data:
+        used = data["river_discharge"][:, 0]
+    assert list(used[[0, 3, 6, 36]]) == pytest.approx([20, 50, 80, 80], rel=0.02)
+    with Dataset(tmp_path / "run/model/sfincs_map.nc") as data:
+        # Between 10.5 at noon of the first day and 12.5 a day and a half later
+        level = 10.5 + 2 * 24 / 36
+        assert float(data["zsmax"][0, 0, ACROSS]) == pytest.approx(level, abs=0.02)

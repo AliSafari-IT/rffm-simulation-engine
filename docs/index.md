@@ -16,6 +16,7 @@ so that the platform can start any of them, follow it, stop it and collect its r
 - [Examples of a run](examples.md): a run config for each model.
 - [Pilot on the Illinois River](_generated/pilot.md): a flood model of a real river, compared with
   measured levels.
+- [Which flood solver for what](_generated/flood-solvers.md): SFINCS, LISFLOOD-FP and HEC-RAS on the same floods.
 - [Commands](_generated/commands.md) and [Python package](python.md).
 
 ```{note}
@@ -31,6 +32,7 @@ open only for people who have access. The
 _generated/runner
 _generated/flood-models
 _generated/pilot
+_generated/flood-solvers
 ```
 
 ```{toctree}

@@ -33,8 +33,8 @@ extensions = [
     "sphinx.ext.viewcode",
     "sphinxcontrib.mermaid",
 ]
-# solver-interface.md is written for GitHub. The site has a copy with links that work here.
-exclude_patterns = ["_build", "requirements.txt", "solver-interface.md"]
+# These are written for GitHub. The site has copies with links that work here.
+exclude_patterns = ["_build", "requirements.txt", "solver-interface.md", "adr"]
 myst_heading_anchors = 3
 myst_fence_as_directive = ["mermaid"]
 autodoc_member_order = "bysource"
@@ -49,6 +49,7 @@ html_theme_options = {"top_of_page_buttons": []}
 PAGES = {
     "README.md#flood-maps": "runner.md#flood-maps",
     "README.md#from-wetspa-to-a-flood-model": "flood-models.md",
+    "docs/adr/0001-flood-solvers.md": "flood-solvers.md",
     "docs/solver-interface.md": "solver-interface.md",
     "pilots/illinois-watts/README.md": "pilot.md",
 }
@@ -145,6 +146,7 @@ for _name, _text in {
     "runner.md": readme_section("The runner"),
     "flood-models.md": readme_section("From WetSpa to a flood model"),
     "solver-interface.md": file_page("docs/solver-interface.md"),
+    "flood-solvers.md": file_page("docs/adr/0001-flood-solvers.md"),
     "pilot.md": file_page("pilots/illinois-watts/README.md"),
     "commands.md": commands_page(),
     "models.inc": models_table(),

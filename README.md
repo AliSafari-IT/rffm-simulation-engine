@@ -10,7 +10,8 @@ this README and [`docs/`](docs) on every push to `main`.
 The engine runs the physics. It hides solver-specific details behind one interface so the rest of the
 platform can ask for "run scenario X" without caring which model does the work:
 
-- **Solver adapters** for 1D (HEC-RAS) and 2D (LISFLOOD-FP) hydraulic models behind a common configuration schema.
+- **Solver adapters** for hydrological and hydraulic models behind a common configuration schema. The flood solver is
+  SFINCS. [Which flood solver for what](docs/adr/0001-flood-solvers.md) compares it with HEC-RAS and LISFLOOD-FP.
 - **Execution & monitoring**: prepare run directories, launch solvers, stream progress, capture logs and failures.
 - **Scale-out**: fan ensembles and scenario sweeps across distributed compute (Dask / batch workers).
 - **Post-processing**: turn raw solver output into inundation extent, depth and velocity rasters plus summary statistics.

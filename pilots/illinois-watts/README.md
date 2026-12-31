@@ -113,6 +113,27 @@ the measured flow at Siloam Springs, to see what the error of WetSpa does to the
   known, and levels were not measured in the tables of the example. So this flood does not test SFINCS itself.
 - The ground is from 2015 and 2018, not from 2004. The area includes the river itself.
 
+## Three solvers compared
+
+`lisflood.py` and `hecras.py` make the same reach for LISFLOOD-FP (2D) and HEC-RAS (1D), and judge them like SFINCS.
+[Which flood solver for what](../../docs/adr/0001-flood-solvers.md) has the results and what follows from them.
+
+1. Get LISFLOOD-FP 8.3 from [Zenodo](https://zenodo.org/records/13121119), unpack it and build it:
+
+   ```bash
+   sudo apt install cmake g++ libnuma-dev libnetcdf-dev
+   cmake -S LISFLOOD-FP-8.3/source -B build-lisflood
+   cmake --build build-lisflood -j
+   ```
+
+2. Read the [terms of HEC-RAS](https://www.hec.usace.army.mil/software/terms_and_conditions.aspx). The option
+   `--accept-hecras-terms` says that you accept them. Without it, HEC-RAS is left out. Its two containers need 10 GB.
+3. Run everything, about 40 minutes on 4 cores:
+
+   ```bash
+   python compare.py data runs/compare --lisflood build-lisflood/lisflood --accept-hecras-terms
+   ```
+
 ## Limits
 
 - Two floods, one short stretch. Both floods were used to judge the woods, so a final test needs a third.

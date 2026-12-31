@@ -12,6 +12,7 @@ import argparse
 import json
 import os
 import subprocess
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -49,13 +50,15 @@ SIDE_STREAMS = [(359240, 3997180, 0.05), (361050, 3996420, 0.02), (358750, 39999
 TREES = 10  # class of ESA WorldCover
 
 
-def river(ground: np.ndarray) -> np.ndarray:
-    """The river in the elevation map, in one piece from the upstream to the downstream edge.
+BLOCK = 4  # the way of the river is looked for in blocks of 8 m
 
-    Pools were made flat in the map, but shallow, faster stretches were not. So this follows the
-    lowest way down the valley, and takes the low ground beside it.
+
+def way_of(ground: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The lowest way down the valley, from the inflow to the downstream edge.
+
+    Returns the lowest ground in every block, and the rows and columns of the blocks on the way.
     """
-    n = 4  # the way is looked for in blocks of 8 m
+    n = BLOCK
     rows, columns = ground.shape[0] // n, ground.shape[1] // n
     blocks = ground[: rows * n, : columns * n].reshape(rows, n, columns, n).min(axis=(1, 3))
     cost = 1 + ((blocks - ndimage.minimum_filter(blocks, 25)) / 0.3) ** 2
@@ -81,6 +84,18 @@ def river(ground: np.ndarray) -> np.ndarray:
         way.append(cell)
         cell = before[cell]
     row, column = np.unravel_index(way[::-1], blocks.shape)
+    return blocks, row, column
+
+
+def river(ground: np.ndarray) -> np.ndarray:
+    """The river in the elevation map, in one piece from the upstream to the downstream edge.
+
+    Pools were made flat in the map, but shallow, faster stretches were not. So this follows the
+    lowest way down the valley, and takes the low ground beside it.
+    """
+    n = BLOCK
+    blocks, row, column = way_of(ground)
+    rows, columns = blocks.shape
     level = np.full(blocks.shape, np.nan)
     level[row, column] = np.minimum.accumulate(blocks[row, column])  # water runs down
 
@@ -254,14 +269,25 @@ def build(data: Path, folder: Path, options: argparse.Namespace) -> None:
     print(f"{sum(written.volumes_m3.values()) / 1e6:.1f} million m3 of water")
 
 
-def run(folder: Path, threads: int) -> None:
+def fetch_image(image: str) -> None:
+    """Download it if it is not here yet, so that this does not count as time of the solver."""
+    here = subprocess.run(["docker", "image", "inspect", image], capture_output=True)
+    if here.returncode:
+        subprocess.run(["docker", "pull", image], check=True)
+
+
+def run(folder: Path, threads: int) -> float:
+    """Returns how many seconds it took."""
     command = ["docker", "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}"]
     command += ["-e", f"OMP_NUM_THREADS={threads}", "-v", f"{folder.resolve()}:/data", IMAGE]
+    fetch_image(IMAGE)
+    begin = time.monotonic()
     with (folder / "run.log").open("w") as log:
         subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, check=True)
+    return time.monotonic() - begin
 
 
-def judge(data: Path, folder: Path, flood: str) -> dict:
+def judge(data: Path, folder: Path, flood: str, runtime: float) -> dict:
     with Dataset(folder / "sfincs_his.nc") as file:
         seconds = np.asarray(file["time"][:], "f8")
         names = [str(name).strip() for name in chartostring(file["station_name"][:])]
@@ -269,6 +295,23 @@ def judge(data: Path, folder: Path, flood: str) -> dict:
         # While a cell is dry it has no level. Its bed counts then.
         levels = np.where(np.isnan(levels), np.ma.filled(file["point_zb"][:], np.nan), levels)
         flow = np.abs(np.ma.filled(file["crosssection_discharge"][:], np.nan)[:, 0])
+    simulated = {name: levels[:, names.index(name)] for name in GAUGES}
+    return score(data, folder, flood, seconds, simulated, flow, runtime)
+
+
+def score(
+    data: Path,
+    folder: Path,
+    flood: str,
+    seconds: np.ndarray,
+    levels: dict[str, np.ndarray],
+    flow: np.ndarray,
+    runtime: float,
+) -> dict:
+    """Compare the levels at the gauges and the flow at Watts with the measured ones.
+
+    The same for every flood model, so that their scores can be compared.
+    """
     late = seconds >= NOT_JUDGED
 
     def compare(simulated: np.ndarray, time: np.ndarray, values: np.ndarray) -> dict:
@@ -286,12 +329,17 @@ def judge(data: Path, folder: Path, flood: str) -> dict:
         }
 
     scores = {
-        name: compare(levels[:, names.index(name)], *measured(data, flood, name, "stage_ft"))
-        for name in GAUGES
+        name: compare(levels[name], *measured(data, flood, name, "stage_ft")) for name in GAUGES
     }
     scores["watts_flow"] = compare(flow, *measured(data, flood, "watts", "flow_ft3s"))
+    scores["run"] = {"seconds": round(runtime)}
     (folder / "scores.json").write_text(json.dumps(scores, indent=1) + "\n")
     return scores
+
+
+def show(scores: dict) -> None:
+    for name, values in scores.items():
+        print(name, *(f"{key} {value}" for key, value in values.items()), sep="  ")
 
 
 def add_model_options(parser: argparse.ArgumentParser) -> None:
@@ -314,9 +362,8 @@ def main() -> None:
     parser.add_argument("--threads", type=int, default=os.cpu_count())
     options = parser.parse_args()
     build(options.data, options.folder, options)
-    run(options.folder, options.threads)
-    for name, score in judge(options.data, options.folder, options.flood).items():
-        print(name, *(f"{key} {value}" for key, value in score.items()), sep="  ")
+    runtime = run(options.folder, options.threads)
+    show(judge(options.data, options.folder, options.flood, runtime))
 
 
 if __name__ == "__main__":

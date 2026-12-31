@@ -124,7 +124,7 @@ together. The folder of the basin is only read.
 | `time` | only the whole period of the tables, because WetSpa cannot run a part of it. Another period is refused |
 | `outputs`, `series` | `discharge`. The files always hold the outlet and all gauges |
 | `outputs`, `map` | the sum of `runoff`, `interflow`, `recharge` or `evapotranspiration`, and the mean of `moisture`. Without `outputs`, the maps in the settings of the basin are made |
-| `options` | `model`, `routing`, `runoff_scheme`, `drainage_exponent`, `parameters` (each replaces that of the basin) and `inflow_gauges` |
+| `options` | `model`, `routing`, `runoff_scheme`, `drainage_exponent`, `parameters` (each replaces that of the basin), `inflow_gauges`, `analysis_points` and `input_sha256` |
 
 - `prepare()` carries out the input check of WetSpa (`rffm-wetspa inspect`), which reads all tables and maps. For
   11 years of hourly values it takes about 20 seconds, and `on_status` hears the step `reading` in that time. An error
@@ -135,6 +135,15 @@ together. The folder of the basin is only read.
   for the boundary of a flood model. Copy it into the workspace and name it in a boundary of the type `inflow_file`.
 - The outputs hold the measured flow when the basin has it. The runner puts it into the results file only when
   `include_observed` and `private_basins` allow it, also for every file under `inputs`.
+- `analysis_points` are more places where the results hold the flow, as `{"name": "town", "subbasin": 3}`: the outlet of
+  that subbasin, where WetSpa routes the flow by river. The gauges of the basin stay.
+- The results file has `provenance`: the version of the runner, and in `inputs` the SHA-256 of every table and map that
+  the model read, as `precip_file` or `grid_dir/runoff_co.asc`. They are taken before the run and again after it, from
+  the paths that WetSpa gave to the model. When the two differ, the run fails. No path is in it. This tells in what two
+  runs differ, which their settings cannot, because a file can change behind its path. It does not tell apart two builds
+  of WetSpa with the same version number.
+- `input_sha256` names inputs in the same way, and what they must be. When one is another file, the run stops before the
+  model starts.
 - `summary` has the highest and mean flow at the outlet, and with measured flow the scores `nse`, `kge`, `pbias` and
   `am`.
 
@@ -251,6 +260,9 @@ that names its model, so an older runner never gets one that it does not know.
 rffm-backend-api keeps copies of `run-config.schema.json`, `run-config-cases.json`, `models.json` and the two examples, from
 one commit of this repository that it names in `contracts/engine.json`. Its CI compares them with that commit, and carries out
 both examples with the runner of that commit. After a change here, run `python tools/sync_engine.py <commit>` there.
+
+The feature `provenance` tells that the results of WetSpa name their inputs, and that the options `analysis_points` and
+`input_sha256` are known.
 
 `model_sfincs` is only among them when the owner of the computer has set `sfincs_command`. Such a runner also adds the
 flood models and the inflow files of the workspace to the list of basins, as `flood_models` and `inflows`: their paths,

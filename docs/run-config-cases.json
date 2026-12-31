@@ -37,6 +37,8 @@
     {"name": "a boundary with neither a value nor a file", "example": "sfincs", "change": {"boundaries": [{"type": "discharge", "name": "west", "at": [362550, 3996510]}]}, "refused_by": "run_config"},
     {"name": "two boundaries with one name", "example": "sfincs", "change": {"boundaries": [{"type": "discharge", "name": "west", "at": [362550, 3996510], "value": 12.5}, {"type": "water_level", "name": "west", "at": [362550, 3996510], "value": 3}]}, "refused_by": "run_config"},
     {"name": "an option that WetSpa does not have", "example": "wetspa", "change": {"options": {"advection": true}}, "refused_by": "options_schema", "code": "invalid_config"},
+    {"name": "an analysis point without a subbasin", "example": "wetspa", "change": {"options": {"analysis_points": [{"name": "town"}]}}, "refused_by": "options_schema", "code": "invalid_config"},
+    {"name": "an input with a hash that is none", "example": "wetspa", "change": {"options": {"input_sha256": {"precip_file": "abc"}}}, "refused_by": "options_schema", "code": "invalid_config"},
     {"name": "a parameter that is not a number", "example": "wetspa", "change": {"options": {"parameters": {"kg": "low"}}}, "refused_by": "options_schema", "code": "invalid_config"},
     {"name": "an option of SFINCS outside its range", "example": "sfincs", "change": {"options": {"alpha": 5}}, "refused_by": "options_schema", "code": "invalid_config"},
     {"name": "a boundary for WetSpa", "example": "wetspa", "change": {"boundaries": [{"type": "inflow_file", "path": "illinois-river/inflow.json"}]}, "refused_by": "adapter", "code": "unsupported"},

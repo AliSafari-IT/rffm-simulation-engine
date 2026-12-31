@@ -14,8 +14,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, ValidationError, model_validator
 
+from .. import __version__
 from ..flood.inflow import FloodError, from_wetspa
 from ..runner.failure import ENV_FILE, STEPS, failure_texts
 from ..runner.privacy import PathRemover
@@ -33,6 +34,7 @@ from .state import (
     RunStatus,
     SolverError,
 )
+from .wetspa_inputs import hash_inputs, read_settings, used_paths
 
 SETTINGS = "wetspa.json"
 OUTPUT = "output"
@@ -68,6 +70,19 @@ TOO_OLD = (
 )
 
 
+InputName = Annotated[str, Field(pattern=r"^[a-z_]{1,40}(/[A-Za-z0-9_.-]{1,80})?$")]
+Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+class AnalysisPoint(BaseModel):
+    """The outlet of a subbasin, where a run writes the flow as at a gauge."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: Annotated[str, Field(pattern=r"^[A-Za-z0-9_]{1,32}$")]
+    subbasin: Annotated[int, Field(ge=1)]
+
+
 class Options(BaseModel):
     """What a run config can set in ``options``. WetSpa itself checks the parameters."""
 
@@ -80,6 +95,22 @@ class Options(BaseModel):
     parameters: dict[Name, FiniteFloat] = {}
     inflow_gauges: Annotated[list[Name], Field(max_length=200)] = []
     """Gauges whose flow goes into an inflow file, for the boundary of a flood model."""
+    analysis_points: Annotated[list[AnalysisPoint], Field(max_length=200)] = []
+    """More places where the results hold the flow, besides the gauges of the basin."""
+    input_sha256: Annotated[dict[InputName, Sha256], Field(max_length=200)] = {}
+    """What the inputs must be, by the names in the ``provenance`` of the results. When a file is
+    another one, the run does not start."""
+
+    @model_validator(mode="after")
+    def _different_names(self) -> "Options":
+        names = [point.name for point in self.analysis_points]
+        if len(set(names)) != len(names):
+            raise ValueError("two analysis points have the same name")
+        return self
+
+
+#: Options that the adapter carries out itself: WetSpa has no such setting.
+OWN_OPTIONS = {"inflow_gauges", "analysis_points", "input_sha256"}
 
 
 class WetSpaAdapter(SolverAdapter):
@@ -111,12 +142,16 @@ class WetSpaAdapter(SolverAdapter):
         for output in self.config.outputs:
             _check_output(output)
         settings = self._settings()
+        whole = self._whole_settings(settings)
+        if whole and self._options.analysis_points:
+            settings["gauges"] = self._gauges(whole.get("gauges") or [])
         self._write(settings)
         basin = self._inspect()
         self._check_period(basin)
         self._check_gauges(basin)
         if not basin["measured"]:
             settings["obs_discharge_file"] = None  # WetSpa cannot score a table without values
+        self._inputs = self._hash_inputs(whole | settings if whole else None)
         if self.config.outputs:
             settings["maps"] = [
                 self._map(output, basin)
@@ -175,8 +210,53 @@ class WetSpaAdapter(SolverAdapter):
             # Otherwise WetSpa would still take the values from the grid of the basin.
             if table in settings:
                 settings.setdefault(grid, None)
-        options = self._options.model_dump(exclude={"inflow_gauges"}, exclude_none=True)
+        options = self._options.model_dump(exclude=OWN_OPTIONS, exclude_none=True)
         return settings | {name: value for name, value in options.items() if value != {}}
+
+    def _whole_settings(self, settings: dict[str, Any]) -> dict[str, Any] | None:
+        """With what the basin itself says. None when that cannot be read: the input check of
+        WetSpa then tells what is wrong."""
+        try:
+            return read_settings(Path(settings["extends"])) | settings
+        except (OSError, ValueError, RecursionError):
+            return None
+
+    def _gauges(self, own: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The gauges of the basin and the analysis points. A list in the settings of the run
+        replaces that of the basin, so it must hold both."""
+        subbasins = {g.get("name"): g.get("subbasin") for g in own if isinstance(g, dict)}
+        more = []
+        for point in self._options.analysis_points:
+            if point.name not in subbasins:
+                more.append(point.model_dump())
+            elif subbasins[point.name] != point.subbasin:
+                raise SolverError(
+                    ErrorCode.INVALID_CONFIG,
+                    f'The basin has a gauge "{point.name}" at subbasin '
+                    f"{subbasins[point.name]}, not {point.subbasin}.",
+                    "Give the analysis point another name.",
+                )
+        return [*own, *more]
+
+    def _hash_inputs(self, settings: dict[str, Any] | None) -> dict[str, str]:
+        try:
+            if settings is None:
+                raise ValueError
+            found = hash_inputs(settings)
+        except (OSError, ValueError):
+            raise SolverError(
+                ErrorCode.INPUT_MISSING, "The input files could not be read to identify them."
+            ) from None
+        expected = self._options.input_sha256
+        wrong = sorted(name for name, sha256 in expected.items() if found.get(name) != sha256)
+        if wrong:
+            raise SolverError(
+                ErrorCode.INPUT_INVALID,
+                f"These inputs are not the files that this run was planned with: "
+                f"{', '.join(wrong[:10])}.",
+                "Put the files back, or plan the run again with the files of now.",
+            )
+        return found
 
     def _write(self, settings: dict[str, Any]) -> None:
         text = json.dumps(settings, indent=2) + "\n"
@@ -362,6 +442,7 @@ class WetSpaAdapter(SolverAdapter):
     def collect_outputs(self) -> RunOutputs:
         output = self.folder / OUTPUT
         run = _read_json(output / "run.json")
+        self._check_inputs(output)
         files = [
             _output_file("discharge", "series", "discharge.csv", "text/csv"),
             _output_file("balance", "series", "balance.csv", "text/csv"),
@@ -399,6 +480,29 @@ class WetSpaAdapter(SolverAdapter):
         self._carry_out("bundle", "-o", str(file), *more, progress=last)
         if not file.is_file():
             raise _damaged("results file")
+        results = _read_json(file)
+        results["provenance"] = {
+            "schema": 1,
+            "runner": __version__,
+            "inputs": self._inputs,
+            "analysis_points": [p.model_dump() for p in self._options.analysis_points],
+        }
+        text = json.dumps(results, separators=(",", ":"), ensure_ascii=False)
+        file.write_text(text + "\n", encoding="utf-8")
+
+    def _check_inputs(self, output: Path) -> None:
+        """What the model read must be what was identified before it started."""
+        try:
+            same = hash_inputs(used_paths(output / "config.nml")) == self._inputs
+        except OSError:
+            same = False
+        if not same:
+            raise SolverError(
+                ErrorCode.INPUT_INVALID,
+                "The input files changed while the model ran, so its results belong to no known "
+                "input.",
+                "Start the run again, and leave the files as they are until it ends.",
+            )
 
     def _has_observed(self) -> bool:
         with (self.folder / OUTPUT / "discharge.csv").open(encoding="utf-8") as file:

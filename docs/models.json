@@ -407,6 +407,30 @@
         "type": "object"
       },
       "options_schema": {
+        "$defs": {
+          "AnalysisPoint": {
+            "additionalProperties": false,
+            "description": "The outlet of a subbasin, where a run writes the flow as at a gauge.",
+            "properties": {
+              "name": {
+                "pattern": "^[A-Za-z0-9_]{1,32}$",
+                "title": "Name",
+                "type": "string"
+              },
+              "subbasin": {
+                "minimum": 1,
+                "title": "Subbasin",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "name",
+              "subbasin"
+            ],
+            "title": "AnalysisPoint",
+            "type": "object"
+          }
+        },
         "additionalProperties": false,
         "description": "What a run config can set in ``options``. WetSpa itself checks the parameters.",
         "properties": {
@@ -493,6 +517,27 @@
             "maxItems": 200,
             "title": "Inflow Gauges",
             "type": "array"
+          },
+          "analysis_points": {
+            "default": [],
+            "items": {
+              "$ref": "#/$defs/AnalysisPoint"
+            },
+            "maxItems": 200,
+            "title": "Analysis Points",
+            "type": "array"
+          },
+          "input_sha256": {
+            "default": {},
+            "maxProperties": 200,
+            "patternProperties": {
+              "^[a-z_]{1,40}(/[A-Za-z0-9_.-]{1,80})?$": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "title": "Input Sha256",
+            "type": "object"
           }
         },
         "title": "Options",

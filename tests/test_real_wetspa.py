@@ -1,5 +1,6 @@
 """WetSpa through the common interface, with the real model. Skipped when it is not installed."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -276,3 +277,107 @@ def test_impossible_flow_is_a_failure(places, monkeypatch: pytest.MonkeyPatch) -
     wrong = 's/"flow_possible": true/"flow_possible": false/'
     slow_model(places, monkeypatch, f"'{real}' \"$1\" && sed -i '{wrong}' '{run}'")
     assert refused(places).error.code is ErrorCode.UNSTABLE
+
+
+def packed(places, tmp_path: Path, **changes) -> dict:
+    adapter = WetSpaAdapter(config(**changes), *places)
+    execute(adapter, every=0.05)
+    file = tmp_path / "results.json"
+    adapter.pack_results(file, observed=False)
+    return json.loads(file.read_text())
+
+
+def test_flow_at_more_places(places, tmp_path: Path) -> None:
+    """An analysis point is the same flow as a gauge there, and changes nothing else."""
+    workspace, folder = places
+    settings = json.loads((workspace / BASIN).read_text())
+    west = next(g for g in settings["gauges"] if g["name"] == "west")
+    plain = packed(places, tmp_path)
+    shutil.rmtree(folder)
+    folder.mkdir()
+    points = [{"name": "copy", "subbasin": west["subbasin"]}, {"name": "west", **_at(west)}]
+    more = packed(places, tmp_path, options={"analysis_points": points})
+    assert more["discharge"] == plain["discharge"]
+    assert [g["name"] for g in more["gauges"]] == [*(g["name"] for g in plain["gauges"]), "copy"]
+    by_name = {g["name"]: g for g in more["gauges"]}
+    assert by_name["copy"]["discharge"] == by_name["west"]["discharge"]
+    assert by_name["west"]["metrics"] == next(
+        g["metrics"] for g in plain["gauges"] if g["name"] == "west"
+    )
+    assert more["provenance"]["analysis_points"] == points
+    assert more["provenance"]["inputs"] == plain["provenance"]["inputs"]
+
+
+def _at(gauge: dict) -> dict:
+    return {"subbasin": gauge["subbasin"]}
+
+
+def test_results_name_their_inputs(places, tmp_path: Path) -> None:
+    workspace, folder = places
+    settings = json.loads((workspace / BASIN).read_text())
+    grids = (workspace / BASIN).parent / settings["grid_dir"]
+    # a scenario that extends the basin, and other maps
+    other = workspace / "other"
+    shutil.copytree(grids, other)
+    runoff = other / "runoff_co.asc"
+    runoff.write_text(runoff.read_text().replace("0.", "0.0", 5000))
+    scenario = workspace / "basin/run/more/scenario.json"
+    scenario.parent.mkdir()
+    scenario.write_text('{"extends": "../wetspa.json"}')
+
+    first = packed(places, tmp_path, domain={"path": "basin/run/more/scenario.json"})
+    inputs = first["provenance"]["inputs"]
+    assert len(first["provenance"]["runner"].split(".")) == 3
+    assert {f"grid_dir/{p.name}" for p in grids.glob("*.asc")} < set(inputs)
+    precip = (workspace / BASIN).parent / settings["precip_file"]
+    assert inputs["precip_file"] == hashlib.sha256(precip.read_bytes()).hexdigest()
+    assert str(workspace) not in json.dumps(first)
+
+    shutil.rmtree(folder)
+    folder.mkdir()
+    second = packed(places, tmp_path, inputs={"grid_dir": "other"})
+    changed = second["provenance"]["inputs"]
+    assert {k for k in inputs if inputs[k] != changed[k]} == {"grid_dir/runoff_co.asc"}
+    assert second["discharge"]["q_m3s"] != first["discharge"]["q_m3s"]
+
+    shutil.rmtree(folder)
+    folder.mkdir()
+    planned = {"input_sha256": {"grid_dir/runoff_co.asc": inputs["grid_dir/runoff_co.asc"]}}
+    problem = refused(places, inputs={"grid_dir": "other"}, options=planned)
+    assert problem.error.code is ErrorCode.INPUT_INVALID
+    assert "planned with: grid_dir/runoff_co.asc" in str(problem)
+    assert not (folder / "output").exists()  # stopped before the model
+
+
+def test_inputs_that_change_during_the_run(places, monkeypatch: pytest.MonkeyPatch) -> None:
+    adapter = WetSpaAdapter(config(), *places)
+    start = adapter.run
+
+    def meddle() -> None:
+        start()
+        adapter._program.wait(60)
+        table = places[0] / "basin/run/wetspa.json"
+        grids = table.parent / json.loads(table.read_text())["grid_dir"]
+        with (grids / "slope.asc").open("a") as file:
+            file.write("\n")
+
+    monkeypatch.setattr(adapter, "run", meddle)
+    with pytest.raises(SolverError, match="changed while the model ran"):
+        execute(adapter, every=0.05)
+
+
+@pytest.mark.parametrize(
+    ("points", "message"),
+    [
+        ([{"name": "west", "subbasin": 1}], 'has a gauge "west" at subbasin'),
+        ([{"name": "a", "subbasin": 1}] * 2, "same name"),
+        ([{"name": "a b", "subbasin": 1}], "pattern"),
+        ([{"name": "far", "subbasin": 999}], "999|subbasin"),
+    ],
+)
+def test_wrong_analysis_points(places, points: list, message: str) -> None:
+    west = json.loads((places[0] / BASIN).read_text())["gauges"][0]
+    if points[0]["name"] == "west" and west["subbasin"] == 1:
+        points = [{"name": "west", "subbasin": 2}]
+    with pytest.raises(SolverError, match=message):
+        carry_out(places, options={"analysis_points": points})

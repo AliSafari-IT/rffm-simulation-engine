@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,19 @@ def test_the_id_follows_the_files_and_not_what_pip_adds(install) -> None:
     added = "../../../bin/rffm-wetspa,sha256=ccc,5\nrffm_wetspa/__pycache__/cli.pyc,,\n"
     assert install(MODEL + added + CODE) == first
     assert install(CODE + MODEL.replace("bbb", "ddd")) not in (first, None)
+
+
+def test_what_an_older_python_left_behind_does_not_count(
+    install, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    left = install(CODE + MODEL)
+    now = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    folder = tmp_path / "lib" / now / "site-packages/rffm_wetspa-2.0.0.dist-info"
+    (tmp_path / "lib/python3.12").rename(tmp_path / "lib/python3.1")
+    folder.mkdir(parents=True)
+    (folder / "RECORD").write_text(CODE + MODEL.replace("bbb", "ddd"))
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    assert wetspa_id(str(tmp_path / "bin/rffm-wetspa")) not in (left, None)
 
 
 def test_a_model_of_ones_own_has_no_id(install, monkeypatch: pytest.MonkeyPatch) -> None:

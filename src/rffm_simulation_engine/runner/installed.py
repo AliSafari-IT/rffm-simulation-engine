@@ -3,6 +3,7 @@
 import csv
 import hashlib
 import os
+import sys
 from pathlib import Path
 
 PACKAGE = "rffm_wetspa/"
@@ -20,7 +21,11 @@ def wetspa_id(model_command: str) -> str | None:
     if os.environ.get(OWN_MODEL):
         return None  # a model that the owner compiled
     environment = Path(model_command).resolve().parent.parent
-    records = list(environment.glob("lib/python*/site-packages/rffm_wetspa-*.dist-info/RECORD"))
+    python = "python*"
+    if environment == Path(sys.prefix).resolve():
+        # A newer Python leaves the packages of the one before it in the environment.
+        python = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    records = list(environment.glob(f"lib/{python}/site-packages/rffm_wetspa-*.dist-info/RECORD"))
     if len(records) != 1:
         return None
     try:

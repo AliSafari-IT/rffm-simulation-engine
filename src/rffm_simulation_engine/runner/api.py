@@ -54,9 +54,10 @@ class Api:
         self._port = parts.port or (443 if https else 80)
         self._headers = {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}
 
-    def take_next(self, more: tuple[str, ...] = ()) -> Job | None:
-        """``more`` names what this computer can do besides ``FEATURES``."""
-        about = {"version": __version__, "features": (*FEATURES, *more)}
+    def take_next(self, more: tuple[str, ...] = (), wetspa: str | None = None) -> Job | None:
+        """``more`` names what this computer can do besides ``FEATURES``, and ``wetspa`` the
+        installed package of WetSpa."""
+        about = {"version": __version__, "features": (*FEATURES, *more), "wetspa": wetspa}
         data = self._send("POST", "/api/runner/jobs/next", about)
         if data is None:
             return None

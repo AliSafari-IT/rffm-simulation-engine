@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from rffm_simulation_engine.solvers import MODELS, RunConfig, SolverError, adapter_for, catalogue
+from rffm_simulation_engine.solvers.wetspa import OWN_OPTIONS
 
 ROOT = Path(__file__).parent.parent
 LIST = ROOT / "docs/models.json"
@@ -32,8 +33,8 @@ def test_the_schemas_of_wetspa_belong_together() -> None:
     settings = info.config_schema["properties"]
     parameters = info.config_schema["$defs"]["Parameters"]["properties"]
     options = info.options_schema["properties"]
-    # An inflow file is made by the adapter, so WetSpa itself has no setting for it.
-    assert set(options) - set(settings) == {"inflow_gauges"}
+    # The adapter carries these out, so WetSpa itself has no settings for them.
+    assert set(options) - set(settings) == OWN_OPTIONS
     assert set(info.experimental) <= set(settings) | set(parameters)
 
 

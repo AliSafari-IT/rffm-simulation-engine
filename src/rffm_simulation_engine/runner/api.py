@@ -11,7 +11,9 @@ from rffm_simulation_engine import __version__
 TIMEOUT_SECONDS = 20
 # The kinds of work besides a model run and a plain calibration. The API gives a runner no job
 # that needs something it does not name here.
-FEATURES = ("inspection", "calibration_setup", "uploads")
+# "provenance": the results of a run_model of WetSpa name the SHA-256 of its inputs, and its options
+# can ask for analysis points and for certain inputs.
+FEATURES = ("inspection", "calibration_setup", "uploads", "provenance")
 
 
 class ApiUnavailable(Exception):

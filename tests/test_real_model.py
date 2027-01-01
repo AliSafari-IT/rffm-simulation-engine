@@ -124,6 +124,7 @@ def test_many_parameter_sets_through_the_runner(
             "parameters": ["ki"],
             "sets": [[1.0], [2.0], [3.0]],
             "others": [{"inputs": {}}],
+            "warmup_days": 1,
         }
     }
     api.add_job("synthetic/config.json", "run_model", run_config(options=options))

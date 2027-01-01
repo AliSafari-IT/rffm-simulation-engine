@@ -152,6 +152,12 @@ such file, for example because the memory was full, the runner tells what it kno
 Alerts of the model about parameters outside their usual range and about impossible flow go with the progress, as
 `warnings`. They do not stop the run.
 
+### Updates
+
+Nothing updates by itself. When the runner asks for work, it tells RFFM its own version and a hash that names the
+installed WetSpa package from rffm.cloud. RFFM compares them with the newest ones, and the website tells you when an
+update is ready. A model that you compiled yourself is not checked.
+
 ### The list of basins
 
 So that you can choose a basin on the website instead of typing its path, the runner looks for settings files in the

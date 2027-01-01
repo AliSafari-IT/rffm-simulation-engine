@@ -21,6 +21,7 @@ from .calibration import (
     suffix_arguments,
 )
 from .failure import ENV_FILE, JobFailed, model_failure
+from .installed import wetspa_id
 from .mapsteps import FEATURE, ProjectReport, failed_step, find_project, step_choices, step_result
 from .privacy import PathRemover
 from .process import LOG_LINES, run_program
@@ -105,7 +106,9 @@ class Runner:
     def run_next(self) -> bool:
         """Carry out one job. Returns False when none is waiting."""
         maps = (FEATURE,) if self._settings.maps_command else ()
-        job = self._api.take_next((*model_features(self._settings), *maps))
+        # Looked up each time, because it can be updated while the runner is on.
+        wetspa = wetspa_id(self._settings.model_command)
+        job = self._api.take_next((*model_features(self._settings), *maps), wetspa)
         if job is None:
             return False
         logger.info("Job %s: started (%s)", job.id, job.config_path)

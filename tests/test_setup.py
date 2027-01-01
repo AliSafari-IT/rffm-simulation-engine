@@ -29,7 +29,7 @@ def test_the_runner_tells_what_it_can_do(settings: Settings, api: FakeApi) -> No
     run_one(settings)
     features = ["inspection", "calibration_setup", "uploads", "provenance", "ensemble"]
     features.append("model_wetspa")
-    told = {"version": __version__, "features": features}
+    told = {"version": __version__, "features": features, "wetspa": None}
     assert api.of("next") == [told]
 
 

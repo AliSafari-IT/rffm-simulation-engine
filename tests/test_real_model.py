@@ -112,6 +112,35 @@ def test_a_run_config_of_the_synthetic_catchment(
     assert len(find_basins(settings)["settings"]) == 1
 
 
+def test_many_parameter_sets_through_the_runner(
+    synthetic: Path, api: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(work, "RUN_HEARTBEAT_SECONDS", 0.05)
+    settings = Settings(
+        workspace=synthetic, token=TOKEN, api_url=api.url, model_command=MODEL, workers=2
+    )
+    options = {
+        "ensemble": {
+            "parameters": ["ki"],
+            "sets": [[1.0], [2.0], [3.0]],
+            "others": [{"inputs": {}}],
+            "warmup_days": 1,
+        }
+    }
+    api.add_job("synthetic/config.json", "run_model", run_config(options=options))
+    assert Runner(settings, Api(api.url, TOKEN)).run_next()
+    assert api.of("failure") == []
+    [told] = api.of("results")
+    assert (told["format"], len(told["members"])) == ("rffm-ensemble", 3)
+    for member in told["members"]:
+        baseline, same = member["runs"]
+        assert baseline == same  # the other one has no other input
+    steps = [b["progress"] for b in api.of("heartbeat") if "progress" in b]
+    assert steps and {s["step"] for s in steps} == {"ensemble"} and steps[-1]["total"] == 6
+    [kept] = (synthetic / "synthetic/runs").iterdir()
+    assert sorted(f.name for f in kept.iterdir()) == ["ensemble.json", "run-config.json"]
+
+
 def test_a_run_config_that_wetspa_cannot_do(synthetic: Path, api: FakeApi) -> None:
     settings = Settings(workspace=synthetic, token=TOKEN, api_url=api.url, model_command=MODEL)
     api.add_job("x", "run_model", run_config(options={"parameters": {"nonsense": 1}}))

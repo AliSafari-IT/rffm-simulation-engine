@@ -104,7 +104,7 @@ nothing in an earlier folder is changed. It holds the report (`report.md`) and t
 (`calibrated.json`), which you can use for a model run. The runner adds the name of this folder, seen from the
 workspace, to the results file as `folder`.
 
-Set `workers` in the settings file to run several models at the same time. The website cannot change it.
+Set `workers` in the settings file to run several models at the same time, in a calibration and in a run of many parameter sets. The website cannot change it.
 
 Before a calibration, the website asks for a check of the input data. The runner carries it out with
 `rffm-wetspa inspect`, which only reads and runs no model. A check waits while a calibration runs. When the data or the

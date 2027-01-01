@@ -18,6 +18,7 @@ from rffm_simulation_engine.solvers import (
     RunState,
     SolverError,
     WetSpaAdapter,
+    WetSpaEnsemble,
     execute,
 )
 from rffm_simulation_engine.solvers.wetspa import Options
@@ -401,3 +402,112 @@ def test_wrong_analysis_points(places, points: list, message: str) -> None:
         points = [{"name": "west", "subbasin": 2}]
     with pytest.raises(SolverError, match=message):
         carry_out(places, options={"analysis_points": points})
+
+
+# --- Many parameter sets in one job -----------------------------------------------------------
+
+POINTS = {"analysis_points": [{"name": "town", "subbasin": 1}]}
+
+
+def wet(workspace: Path) -> str:
+    """Twice the rain, as an alternative of an experiment."""
+    header, *rows = (workspace / "basin/run/P.txt").read_text().splitlines()
+    more = ["\t".join([*r.split()[:4], *(str(float(v) * 2) for v in r.split()[4:])]) for r in rows]
+    (workspace / "wet.txt").write_text("\n".join([header, *more]) + "\n")
+    return "wet.txt"
+
+
+def ensemble(workspace: Path, sets: list, **changes) -> dict:
+    plan = {
+        "parameters": ["kg", "ki"],
+        "sets": sets,
+        "others": [{"inputs": {"precip_file": wet(workspace)}}],
+        "warmup_days": 10,
+    }
+    return POINTS | {"ensemble": plan | changes}
+
+
+def carry_out_ensemble(places, options: dict, workers: int = 2):
+    adapter = WetSpaEnsemble(config(options=options), *places, workers=workers)
+    return adapter, execute(adapter, every=0.05)
+
+
+def test_each_set_runs_with_every_input_as_a_single_run_does(places, tmp_path) -> None:
+    sets = [[0.02, 2.0], [0.05, 8.0], [0.01, 1.0]]
+    adapter, outputs = carry_out_ensemble(places, ensemble(places[0], sets))
+    assert outputs.summary == {"sets": 3, "failed": 0}
+    adapter.pack_results(tmp_path / "results.json", observed=True)
+    told = json.loads((tmp_path / "results.json").read_text())
+    assert [m["values"] for m in told["members"]] == sets
+    assert str(places[0]) not in json.dumps(told) and "q_obs" not in json.dumps(told)
+    assert told["inputs"][0]["precip_file"] != told["inputs"][1]["precip_file"]
+    assert told["inputs"][0]["pet_file"] == told["inputs"][1]["pet_file"]
+    for number, (kg, ki) in enumerate(sets):
+        for part, inputs in enumerate(({}, {"precip_file": "wet.txt"})):
+            folder = tmp_path / f"alone-{number}-{part}"
+            folder.mkdir()
+            options = POINTS | {"parameters": {"kg": kg, "ki": ki}}
+            single = execute(
+                WetSpaAdapter(config(options=options, inputs=inputs), places[0], folder), every=0.05
+            )
+            rows = (folder / "output/discharge.csv").read_text().splitlines()
+            at = rows[0].split(",").index("q_m3s")
+            flow = [float(row.split(",")[at]) for row in rows[11:]]
+            found = told["members"][number]["runs"][part]
+            assert found["places"][0]["max_m3s"] == max(flow)
+            assert found["places"][0]["mean_m3s"] == pytest.approx(sum(flow) / len(flow))
+            assert found["scores"].keys() == {"nse", "kge"} and single.summary["nse"]
+    # The folders of the runs are gone, so many sets do not fill the disk.
+    assert not list(places[1].glob("set-*"))
+
+
+def test_the_number_of_workers_changes_nothing(places, tmp_path) -> None:
+    sets = [[0.01 * n, 1.0 + n] for n in range(1, 7)]
+    told = []
+    for workers in (1, 3):
+        folder = tmp_path / f"run-{workers}"
+        folder.mkdir()
+        adapter, _ = carry_out_ensemble((places[0], folder), ensemble(places[0], sets), workers)
+        adapter.pack_results(folder / "r.json", observed=False)
+        told.append((folder / "r.json").read_text())
+    assert told[0] == told[1]
+
+
+def test_a_set_that_fails_is_told_and_the_others_go_on(places, tmp_path) -> None:
+    adapter, outputs = carry_out_ensemble(
+        places, ensemble(places[0], [[0.02, 2.0], [-5.0, 2.0], [0.03, 2.0]])
+    )
+    assert outputs.summary == {"sets": 3, "failed": 1}
+    adapter.pack_results(tmp_path / "r.json", observed=False)
+    members = json.loads((tmp_path / "r.json").read_text())["members"]
+    assert [m["runs"] is None for m in members] == [False, True, False]
+    assert members[1]["error"] and members[0]["error"] is None
+
+
+def test_an_ensemble_where_every_set_fails(places) -> None:
+    with pytest.raises(SolverError, match="failed with each of the first"):
+        carry_out_ensemble(places, ensemble(places[0], [[-5.0, 2.0]] * 30))
+
+
+def test_a_cancelled_ensemble_leaves_no_program(places) -> None:
+    adapter = WetSpaEnsemble(
+        config(options=ensemble(places[0], [[0.02, 2.0]] * 200)), *places, workers=2
+    )
+    seen = []
+
+    def stop(status) -> None:
+        if status.progress and status.progress.step == "ensemble" and status.progress.done:
+            seen.append(status.progress)
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        execute(adapter, stop, every=0.05)
+    assert seen[0].done < seen[0].total == 400
+    assert adapter.status().state is RunState.CANCELLED
+    assert not adapter._running and all(task.done() for task in adapter._tasks)
+
+
+def test_an_ensemble_only_runs_with_the_planned_files(places) -> None:
+    other = [{"inputs": {"precip_file": "wet.txt"}, "input_sha256": {"precip_file": "0" * 64}}]
+    with pytest.raises(SolverError, match="not the files that this run was planned with"):
+        carry_out_ensemble(places, ensemble(places[0], [[0.02, 2.0]], others=other))

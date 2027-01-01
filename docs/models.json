@@ -429,6 +429,109 @@
             ],
             "title": "AnalysisPoint",
             "type": "object"
+          },
+          "Ensemble": {
+            "additionalProperties": false,
+            "description": "Many parameter sets, each with the input of this run and of every alternative.",
+            "properties": {
+              "parameters": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9_]{1,64}$",
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "minItems": 1,
+                "title": "Parameters",
+                "type": "array"
+              },
+              "sets": {
+                "items": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 20,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "maxItems": 1000,
+                "minItems": 1,
+                "title": "Sets",
+                "type": "array"
+              },
+              "others": {
+                "default": [],
+                "items": {
+                  "$ref": "#/$defs/OtherInputs"
+                },
+                "maxItems": 20,
+                "title": "Others",
+                "type": "array"
+              },
+              "warmup_days": {
+                "default": 365,
+                "maximum": 36500,
+                "minimum": 0,
+                "title": "Warmup Days",
+                "type": "integer"
+              },
+              "water_year_month": {
+                "default": 10,
+                "maximum": 12,
+                "minimum": 1,
+                "title": "Water Year Month",
+                "type": "integer"
+              },
+              "time_label": {
+                "default": "start",
+                "enum": [
+                  "start",
+                  "end"
+                ],
+                "title": "Time Label",
+                "type": "string"
+              }
+            },
+            "required": [
+              "parameters",
+              "sets"
+            ],
+            "title": "Ensemble",
+            "type": "object"
+          },
+          "OtherInputs": {
+            "additionalProperties": false,
+            "description": "An alternative of an experiment: the same model with other files.",
+            "properties": {
+              "inputs": {
+                "patternProperties": {
+                  "^[A-Za-z0-9_]{1,64}$": {
+                    "maxLength": 500,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "title": "Inputs",
+                "type": "object"
+              },
+              "input_sha256": {
+                "additionalProperties": false,
+                "default": {},
+                "maxProperties": 200,
+                "patternProperties": {
+                  "^[a-z_]{1,40}(/[A-Za-z0-9_.-]{1,80})?$": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  }
+                },
+                "title": "Input Sha256",
+                "type": "object"
+              }
+            },
+            "required": [
+              "inputs"
+            ],
+            "title": "OtherInputs",
+            "type": "object"
           }
         },
         "additionalProperties": false,
@@ -539,6 +642,17 @@
             },
             "title": "Input Sha256",
             "type": "object"
+          },
+          "ensemble": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Ensemble"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "title": "Options",

@@ -13,7 +13,8 @@ TIMEOUT_SECONDS = 20
 # that needs something it does not name here.
 # "provenance": the results of a run_model of WetSpa name the SHA-256 of its inputs, and its options
 # can ask for analysis points and for certain inputs.
-FEATURES = ("inspection", "calibration_setup", "uploads", "provenance")
+# "ensemble": a run_model of WetSpa can have many parameter sets.
+FEATURES = ("inspection", "calibration_setup", "uploads", "provenance", "ensemble")
 
 
 class ApiUnavailable(Exception):

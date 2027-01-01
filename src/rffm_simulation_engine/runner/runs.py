@@ -17,6 +17,7 @@ from ..solvers import (
     RunStatus,
     SolverAdapter,
     SolverError,
+    WetSpaEnsemble,
     adapter_for,
     execute,
 )
@@ -111,6 +112,9 @@ def _adapter(config: RunConfig, settings: Settings, folder: Path) -> SolverAdapt
     more = {}
     if config.solver == "wetspa":
         more = {"command": settings.model_command}
+        if config.options.get("ensemble") is not None:
+            workers = settings.workers
+            return WetSpaEnsemble(config, settings.workspace, folder, workers=workers, **more)
     elif config.solver == "sfincs":
         if not settings.sfincs_command:
             raise SolverError(

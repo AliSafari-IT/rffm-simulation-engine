@@ -27,7 +27,8 @@ def inspect(api: FakeApi, options: object = None) -> None:
 
 def test_the_runner_tells_what_it_can_do(settings: Settings, api: FakeApi) -> None:
     run_one(settings)
-    features = ["inspection", "calibration_setup", "uploads", "provenance", "model_wetspa"]
+    features = ["inspection", "calibration_setup", "uploads", "provenance", "ensemble"]
+    features.append("model_wetspa")
     told = {"version": __version__, "features": features}
     assert api.of("next") == [told]
 

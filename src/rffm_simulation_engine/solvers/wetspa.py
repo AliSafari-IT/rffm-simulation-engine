@@ -10,6 +10,7 @@ import re
 import subprocess
 import time
 from collections import deque
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -83,6 +84,45 @@ class AnalysisPoint(BaseModel):
     subbasin: Annotated[int, Field(ge=1)]
 
 
+class OtherInputs(BaseModel):
+    """An alternative of an experiment: the same model with other files."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    inputs: dict[Name, Annotated[str, Field(min_length=1, max_length=500)]]
+    """As ``inputs`` of the run config, in place of those."""
+    input_sha256: Annotated[
+        dict[InputName, Sha256],
+        Field(max_length=200, json_schema_extra={"additionalProperties": False}),
+    ] = {}
+
+
+class Ensemble(BaseModel):
+    """Many parameter sets, each with the input of this run and of every alternative."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    parameters: Annotated[list[Name], Field(min_length=1, max_length=20)]
+    sets: Annotated[
+        list[Annotated[list[FiniteFloat], Field(min_length=1, max_length=20)]],
+        Field(min_length=1, max_length=1000),
+    ]
+    """One value for each of ``parameters``. They replace those of ``parameters`` in the options."""
+    others: Annotated[list[OtherInputs], Field(max_length=20)] = []
+    warmup_days: Annotated[int, Field(ge=0, le=36_500)] = 365
+    water_year_month: Annotated[int, Field(ge=1, le=12)] = 10
+    time_label: Literal["start", "end"] = "start"
+    """What a time in the input tables names: the start of its step or the end."""
+
+    @model_validator(mode="after")
+    def _one_value_each(self) -> "Ensemble":
+        if len(set(self.parameters)) != len(self.parameters):
+            raise ValueError("a parameter is named twice")
+        if any(len(values) != len(self.parameters) for values in self.sets):
+            raise ValueError("every set needs one value for each parameter")
+        return self
+
+
 class Options(BaseModel):
     """What a run config can set in ``options``. WetSpa itself checks the parameters."""
 
@@ -103,6 +143,8 @@ class Options(BaseModel):
     ] = {}
     """What the inputs must be, by the names in the ``provenance`` of the results. When a file is
     another one, the run does not start."""
+    ensemble: Ensemble | None = None
+    """Many parameter sets in one job. The results hold a few numbers of each run, and no series."""
 
     @model_validator(mode="after")
     def _different_names(self) -> "Options":
@@ -113,7 +155,7 @@ class Options(BaseModel):
 
 
 #: Options that the adapter carries out itself: WetSpa has no such setting.
-OWN_OPTIONS = {"inflow_gauges", "analysis_points", "input_sha256"}
+OWN_OPTIONS = {"inflow_gauges", "analysis_points", "input_sha256", "ensemble"}
 
 
 class WetSpaAdapter(SolverAdapter):
@@ -245,6 +287,16 @@ class WetSpaAdapter(SolverAdapter):
                     "Give the analysis point another name.",
                 )
         return [*own, *more]
+
+    @property
+    def inputs(self) -> dict[str, str]:
+        """The SHA-256 of each input, once it is prepared."""
+        return self._inputs
+
+    def check_unchanged(self) -> None:
+        """Whether the inputs are still the same as when this run was prepared. For a run that the
+        caller carries out, from the settings that ``prepare`` wrote."""
+        self._compare_inputs(lambda: read_settings(self.folder / SETTINGS))
 
     def _hash_inputs(self, settings: dict[str, Any] | None) -> dict[str, str]:
         try:
@@ -500,9 +552,12 @@ class WetSpaAdapter(SolverAdapter):
 
     def _check_inputs(self, output: Path) -> None:
         """What the model read must be what was identified before it started."""
+        self._compare_inputs(lambda: used_paths(output / "config.nml"))
+
+    def _compare_inputs(self, settings: Callable[[], dict[str, Any]]) -> None:
         try:
-            same = hash_inputs(used_paths(output / "config.nml")) == self._inputs
-        except OSError:
+            same = hash_inputs(settings()) == self._inputs
+        except (OSError, ValueError):  # also a file that is not UTF-8
             same = False
         if not same:
             raise SolverError(

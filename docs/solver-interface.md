@@ -124,7 +124,7 @@ together. The folder of the basin is only read.
 | `time` | only the whole period of the tables, because WetSpa cannot run a part of it. Another period is refused |
 | `outputs`, `series` | `discharge`. The files always hold the outlet and all gauges |
 | `outputs`, `map` | the sum of `runoff`, `interflow`, `recharge` or `evapotranspiration`, and the mean of `moisture`. Without `outputs`, the maps in the settings of the basin are made |
-| `options` | `model`, `routing`, `runoff_scheme`, `drainage_exponent`, `parameters` (each replaces that of the basin), `inflow_gauges`, `analysis_points` and `input_sha256` |
+| `options` | `model`, `routing`, `runoff_scheme`, `drainage_exponent`, `parameters` (each replaces that of the basin), `inflow_gauges`, `analysis_points`, `input_sha256` and `ensemble` |
 
 - `prepare()` carries out the input check of WetSpa (`rffm-wetspa inspect`), which reads all tables and maps. For
   11 years of hourly values it takes about 20 seconds, and `on_status` hears the step `reading` in that time. An error
@@ -145,6 +145,7 @@ together. The folder of the basin is only read.
   of WetSpa with the same version number.
 - `input_sha256` names inputs in the same way, and what they must be. When one is another file, the run stops before the
   model starts.
+- `ensemble` turns the run into many: see [Many parameter sets in one job](#many-parameter-sets-in-one-job).
 - `summary` has the highest and mean flow at the outlet, and with measured flow the scores `nse`, `kge`, `pbias` and
   `am`.
 
@@ -252,6 +253,30 @@ raise it as `SolverError`. `RunError.text` puts both texts together as the API s
 
 `may_pass` tells whether starting the same run again can help: only for `out_of_memory`, `disk_full` and `lost`.
 
+## Many parameter sets in one job
+
+How sure is the effect of an alternative, when other parameter values fit the basin as well? The option `ensemble` of WetSpa
+runs a list of parameter sets, each with the input of the run **and** with that of every alternative:
+
+```json
+{"ensemble": {
+  "parameters": ["ki", "kg"],
+  "sets": [[2.1, 0.012], [3.4, 0.008]],
+  "others": [{"inputs": {"grid_dir": "basin/land-cover-alternatives/town/grids"}, "input_sha256": {}}],
+  "warmup_days": 365, "water_year_month": 10, "time_label": "start"
+}}
+```
+
+- The sets come ready. The runner draws nothing, so the same config gives the same results, with any number of `workers`.
+- The input of the baseline and of each alternative is checked once, identified by SHA-256 as for a single run, and compared
+  again at the end.
+- A set where one run fails is useless, because an effect needs both. It gets an `error`, and the others go on. When each of
+  the first ten sets fails, the job stops.
+- The results have the format `rffm-ensemble`: for every set and input the highest and mean flow, three quantiles and the mean
+  of the yearly maxima at the outlet and the analysis points, and NSE and KGE at the outlet when there is measured flow. They
+  hold no series and no measured flow. The definitions are those of `docs/experiments.md` in rffm-backend-api.
+- It writes no maps and no inflow files.
+
 ## The runner and the API
 
 The API takes a run config as a job of the type `run_model`, and stores the error code beside the text. For each model
@@ -261,6 +286,8 @@ that names its model, so an older runner never gets one that it does not know.
 rffm-backend-api keeps copies of `run-config.schema.json`, `run-config-cases.json`, `models.json` and the two examples, from
 one commit of this repository that it names in `contracts/engine.json`. Its CI compares them with that commit, and carries out
 both examples with the runner of that commit. After a change here, run `python tools/sync_engine.py <commit>` there.
+
+The feature `ensemble` tells that the option `ensemble` of WetSpa is known.
 
 The feature `provenance` tells that the results of WetSpa name their inputs, and that the options `analysis_points` and
 `input_sha256` are known.

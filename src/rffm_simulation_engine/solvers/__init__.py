@@ -19,6 +19,7 @@ from .state import (
     SolverError,
 )
 from .wetspa import WetSpaAdapter
+from .wetspa_ensemble import WetSpaEnsemble
 
 __all__ = [
     "MODELS",
@@ -36,6 +37,7 @@ __all__ = [
     "SolverAdapter",
     "SolverError",
     "WetSpaAdapter",
+    "WetSpaEnsemble",
     "adapter_for",
     "catalogue",
     "execute",
